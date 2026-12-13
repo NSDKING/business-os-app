@@ -163,7 +163,7 @@ function MessagesArea({ ctx, online, isAdmin, onQueue, onFull, full, gear, jump,
 
 function Reports({ ctx }: { ctx: Ctx }) {
   const [adding, setAdding] = useState(false);
-  const [drafts, setDrafts] = useState<(Draft & { rt?: string; src?: string; ev?: string; photo?: string })[]>([]);
+  const [drafts, setDrafts] = useState<(Draft & { rt?: string; kind?: string; src?: string; ev?: string; photo?: string })[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [rights, setRights] = useState<{ all: boolean; types: Set<string>; byType: Map<string, string[]>; everyone: string[] }>({ all: false, types: new Set(), byType: new Map(), everyone: [] });
   const load = useCallback(async () => {
@@ -186,7 +186,7 @@ function Reports({ ctx }: { ctx: Ctx }) {
     const out = [];
     for (const d of ds ?? []) {
       const [{ data: rt }, { data: s }] = await Promise.all([
-        supabase.from("record_type").select("label").eq("id", d.record_type_id).single(),
+        supabase.from("record_type").select("label, name").eq("id", d.record_type_id).single(),
         supabase.from("draft_source").select("message_id").eq("draft_id", d.id).limit(1),
       ]);
       let src = "chat", ev = "", photo: string | undefined;
@@ -195,7 +195,7 @@ function Reports({ ctx }: { ctx: Ctx }) {
         const { data: m } = await supabase.from("message").select("text, kind, attachment, sender_label, sent_at").eq("id", s[0].message_id).single();
         if (m) { src = `${m.sender_label} · ${new Date(m.sent_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`; ev = m.kind === "deleted" ? "Message supprimé depuis : vérifiez avant d'approuver." : m.kind === "image" ? (m.text || "Photo envoyée dans le chat") : m.text; if (m.kind === "image") photo = m.attachment ?? undefined; }
       }
-      out.push({ ...d, rt: rt?.label, src, ev, photo });
+      out.push({ ...d, rt: rt?.label, kind: rt?.name, src, ev, photo });
     }
     setDrafts(out); setLoaded(true);
   }, [ctx.business_id]);
@@ -212,7 +212,7 @@ function Reports({ ctx }: { ctx: Ctx }) {
     {adding && <AddSheet ctx={ctx} onClose={() => setAdding(false)} onDone={load} />}
     <ConflictDrafts />
     {loaded && drafts.length === 0 && <div className="card"><span className="pill ok">Tout est à jour</span><p className="muted">Aucun rapport à approuver.</p></div>}
-    {drafts.map((d) => <ReviewCard key={d.id} d={d} canApprove={rights.all || rights.types.has(d.record_type_id)} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(d.record_type_id) ?? [])])]} title={d.rt ?? "Rapport"} source={d.src ?? ""} evidence={d.ev ?? ""} photo={d.photo} onDone={load} />)}
+    {drafts.map((d) => <ReviewCard key={d.id} d={d} canApprove={rights.all || rights.types.has(d.record_type_id)} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(d.record_type_id) ?? [])])]} title={d.rt ?? "Rapport"} kind={d.kind} source={d.src ?? ""} evidence={d.ev ?? ""} photo={d.photo} onDone={load} />)}
   </div>);
 }
 

@@ -30,6 +30,61 @@ function Icon({ kind }: { kind: "warn" }) {
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ verticalAlign: "-3px" }}><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18.5v.5" /></svg>;
 }
 
+// What the latest approved daily sheets say (P-036): alerts, feed left in bags and days, birds. Computed by the database (farm_status).
+type Level = "red" | "amber" | "ok";
+type FeedRow = { source: string; site: string | null; feed: string; date: string; bags: number | null; per_day: number | null; days_left: number | null; level: Level };
+type AlertRow = { level: Level; kind: string; site: string | null; subject: string; date: string; text: string };
+type BirdsRow = { site: string | null; date: string; birds: number | null; dead: number | null; sold: number | null; dead_7d: number | null };
+type LayersRow = { site: string | null; date: string; eggs: number | null; dead: number | null; dead_7d: number | null };
+type FarmStatusData = { as_of: string | null; age_days: number | null; feed: FeedRow[]; alerts: AlertRow[]; birds: BirdsRow[]; layers: LayersRow[] };
+const LEVEL_COLOR: Record<Level, string> = { red: "var(--error)", amber: "var(--warn-text)", ok: "var(--primary)" };
+const nn = (v: number | null) => (v == null ? "—" : n0(v));
+const dec = (v: number | null) => (v == null ? "—" : v.toLocaleString("fr-FR", { maximumFractionDigits: 1 }));
+
+function FarmStatus({ ctx }: { ctx: Ctx }) {
+  const [s, setS] = useState<FarmStatusData | null>(null);
+  useEffect(() => {
+    let on = true;
+    supabase.rpc("farm_status", { p_business: ctx.business_id }).then(({ data }) => { if (on) setS((data as FarmStatusData) ?? null); });
+    return () => { on = false; };
+  }, [ctx.business_id]);
+  if (!s || (!s.feed?.length && !s.alerts?.length && !s.birds?.length && !s.layers?.length)) return null;
+  const old = (s.age_days ?? 0) >= 2;
+  return (<>
+    {old && <div className="quote" style={{ margin: "0 0 12px" }}>{`Dernière fiche approuvée : ${s.as_of}, il y a ${s.age_days} jours. Les alertes et les jours d'aliment restants sont calculés à cette date.`}</div>}
+    {s.alerts.length > 0 && <div className="card">
+      <h3 style={{ marginBottom: 2 }}>Alertes</h3>
+      <div className="muted" style={{ marginBottom: 6 }}>{"D'après les fiches approuvées"}</div>
+      {s.alerts.map((a, i) => <div key={i} style={{ display: "flex", gap: 8, padding: "8px 0", borderTop: i ? "1px solid var(--line)" : undefined }}>
+        <span style={{ color: LEVEL_COLOR[a.level], flex: "0 0 auto" }}><Icon kind="warn" /></span>
+        <span>{a.text}<div className="muted" style={{ fontSize: 12 }}>Fiche du {a.date}</div></span>
+      </div>)}
+    </div>}
+    {s.feed.length > 0 && <div className="card">
+      <h3 style={{ marginBottom: 2 }}>Aliment en stock</h3>
+      <div className="muted" style={{ marginBottom: 8 }}>Sacs de 50 kg, au rythme des 5 dernières fiches</div>
+      <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 14 }}>
+        <thead><tr><th style={{ textAlign: "left", padding: 4 }}>Aliment</th><th style={{ textAlign: "right", padding: 4 }}>Sacs</th><th style={{ textAlign: "right", padding: 4 }}>Par jour</th><th style={{ textAlign: "right", padding: 4 }}>Jours restants</th></tr></thead>
+        <tbody>{s.feed.map((r, i) => <tr key={i} style={{ borderTop: "1px solid var(--line)" }}>
+          <td style={{ padding: 4 }}><b>{r.feed}</b>{r.site && <div className="muted" style={{ fontSize: 12 }}>{r.site}</div>}</td>
+          <td style={{ textAlign: "right", padding: 4 }}>{nn(r.bags)}</td>
+          <td style={{ textAlign: "right", padding: 4 }}>{dec(r.per_day)}</td>
+          <td style={{ textAlign: "right", padding: 4, fontWeight: 700, color: LEVEL_COLOR[r.level] }}>{r.days_left == null ? "—" : `≈ ${dec(r.days_left)}`}</td>
+        </tr>)}</tbody>
+      </table>
+    </div>}
+    {(s.birds.length > 0 || s.layers.length > 0) && <div className="card">
+      <h3 style={{ marginBottom: 6 }}>Volailles</h3>
+      {s.birds.map((b, i) => <div className="fact" key={"b" + i}>
+        <span>Poulets de chair{b.site ? ` · ${b.site}` : ""}<div className="muted" style={{ fontSize: 12 }}>Fiche du {b.date} : {nn(b.dead)} morts, {nn(b.sold)} vendus · {nn(b.dead_7d)} morts sur 7 jours</div></span>
+        <b>{nn(b.birds)} oiseaux</b></div>)}
+      {s.layers.map((l, i) => <div className="fact" key={"l" + i}>
+        <span>Pondeuses{l.site ? ` · ${l.site}` : ""}<div className="muted" style={{ fontSize: 12 }}>Fiche du {l.date} : {nn(l.dead)} mortes · {nn(l.dead_7d)} sur 7 jours</div></span>
+        <b>{nn(l.eggs)} œufs</b></div>)}
+    </div>}
+  </>);
+}
+
 // A business that logs advertising spots is a TV channel (P-014): it gets its own figures.
 export default function Business({ ctx }: { ctx: Ctx }) {
   const [kind, setKind] = useState<"farm" | "tv" | null>(null);
@@ -47,25 +102,30 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
 
   const load = useCallback(async () => {
     const since = new Date(Date.now() - 16 * 86400000).toISOString();
-    const [{ data: rts }, { data: rs }] = await Promise.all([
-      supabase.from("record_type").select("id, name").eq("business_id", ctx.business_id),
-      supabase.from("current_record").select("id, record_type_id, fields, occurred_at").eq("business_id", ctx.business_id).gte("occurred_at", since).order("occurred_at"),
-    ]);
-    const [{ data: iv }, { data: hs }, { data: lk }] = await Promise.all([
+    const { data: rts } = await supabase.from("record_type").select("id, name").eq("business_id", ctx.business_id);
+    const typeId = (n: string) => (rts ?? []).find((r) => r.name === n)?.id ?? "00000000-0000-0000-0000-000000000000";
+    // The latest sheets by their own date (P-036): a sheet approved days later still counts for its day.
+    const [{ data: srs }, { data: prs }, { data: iv }, { data: hs }, { data: lk }] = await Promise.all([
+      supabase.from("current_record").select("id, fields, occurred_at").eq("business_id", ctx.business_id).eq("record_type_id", typeId("daily_production_sheet")).order("occurred_at", { ascending: false }).limit(30),
+      supabase.from("current_record").select("id, fields, occurred_at").eq("business_id", ctx.business_id).eq("record_type_id", typeId("payment")).gte("occurred_at", since).order("occurred_at"),
       supabase.rpc("inventory_summary", { p_business: ctx.business_id }),
       supabase.from("stock_hold").select("payment_record_id, customer, item, quantity, unit, created_at").eq("business_id", ctx.business_id).eq("state", "pending_delivery").order("created_at", { ascending: false }),
       supabase.from("stock_hold").select("payment_record_id").eq("business_id", ctx.business_id).neq("state", "cancelled"),
     ]);
     setLinked(new Set((lk ?? []).map((x) => x.payment_record_id)));
     setInv((iv as Inv[]) ?? []); setHolds((hs as Hold[]) ?? []);
-    const name = new Map((rts ?? []).map((r) => [r.id, r.name]));
-    const sh: Sheet[] = [], py: Pay[] = [];
-    for (const r of rs ?? []) {
-      const t = name.get(r.record_type_id); const f = r.fields as Record<string, unknown>;
-      if (t === "daily_production_sheet" && typeof f.date === "string") sh.push({ date: f.date, d: parseDate(f.date), rows: (f.stock as Row[]) ?? [], trays: Number(f.sorties_trays ?? 0) });
-      if (t === "payment") py.push({ id: r.id, at: new Date(r.occurred_at), customer: String(f.customer ?? ""), amount: Number(f.amount_fcfa ?? 0), method: String(f.method ?? "") });
+    const byDate = new Map<string, Sheet>(), py: Pay[] = [];
+    for (const r of srs ?? []) {
+      const f = r.fields as Record<string, unknown>;
+      if (typeof f.date !== "string" || byDate.has(f.date)) continue; // one sheet per day: the last approved
+      // C (cracked eggs) is kept apart on the sheet: it is not part of production.
+      byDate.set(f.date, { date: f.date, d: parseDate(f.date), rows: ((f.stock as Row[]) ?? []).filter((x) => x.size !== "C"), trays: Number(f.sorties_trays ?? 0) });
     }
-    sh.sort((a, b) => a.d.getTime() - b.d.getTime());
+    for (const r of prs ?? []) {
+      const f = r.fields as Record<string, unknown>;
+      py.push({ id: r.id, at: new Date(r.occurred_at), customer: String(f.customer ?? ""), amount: Number(f.amount_fcfa ?? 0), method: String(f.method ?? "") });
+    }
+    const sh = [...byDate.values()].sort((a, b) => a.d.getTime() - b.d.getTime());
     setSheets(sh.slice(-14)); setPays(py.sort((a, b) => b.at.getTime() - a.at.getTime())); setLoaded(true);
   }, [ctx.business_id]);
   useEffect(() => { load(); }, [load]);
@@ -79,7 +139,7 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
   const now = sheets[sheets.length - 1];
 
   if (!loaded) return <div className="body muted">Chargement…</div>;
-  if (!sheets.length) return <div className="body"><div className="card"><h3>Insights</h3><p className="muted">Aucun chiffre approuvé pour l'instant. Approuvez des rapports dans l'onglet Rapports et ils apparaîtront ici.</p></div><Ask ctx={ctx} /></div>;
+  if (!sheets.length) return <div className="body"><FarmStatus ctx={ctx} /><div className="card"><h3>{"Production d'œufs"}</h3><p className="muted">{"Aucune fiche de production approuvée pour l'instant. Approuvez des fiches dans l'onglet À vérifier et elles apparaîtront ici."}</p></div><Ask ctx={ctx} /></div>;
 
   // chart geometry
   const W = 340, H = 190, L = 34, B = 24, T = 8, bw = (W - L) / sheets.length;
@@ -90,9 +150,10 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
 
   return (
     <div className="body">
+      <FarmStatus ctx={ctx} />
       <div className="card">
-        <h3 style={{ marginBottom: 2 }}>7 derniers jours</h3>
-        <div className="muted" style={{ marginBottom: 10 }}>Chiffres approuvés uniquement</div>
+        <h3 style={{ marginBottom: 2 }}>{last7.length > 1 ? `${last7.length} dernières fiches` : "Dernière fiche"}</h3>
+        <div className="muted" style={{ marginBottom: 10 }}>{last7.length > 1 ? `Du ${short(last7[0].d)} au ${short(last7[last7.length - 1].d)}` : `Le ${short(last7[0].d)}`} · chiffres approuvés uniquement</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
           <Tile label="Œufs produits" value={n0(kpi.prod)} />
           <Tile label="Alvéoles sorties" value={n0(kpi.trays)} />
@@ -106,8 +167,8 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
         <div className="muted" style={{ marginBottom: 8 }}>Dernier stock approuvé, moins ce qui est payé et pas encore livré</div>
         <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 13 }}>
           <thead><tr><th style={{ textAlign: "left", padding: 4 }}>Article</th><th style={{ textAlign: "right", padding: 4 }}>En stock</th><th style={{ textAlign: "right", padding: 4 }}>En attente</th><th style={{ textAlign: "right", padding: 4 }}>Disponible</th></tr></thead>
-          <tbody>{inv.map((r) => <tr key={r.item} style={{ borderTop: "1px solid var(--line)" }}>
-            <td style={{ padding: 4, fontWeight: 700 }}>{r.item === "poulet" ? "Poulets" : `Œufs ${r.item}`}</td>
+          <tbody>{inv.filter((r) => SIZES.includes(r.item) || r.item === "poulet" || (r.on_hand ?? 0) !== 0 || r.pending !== 0).map((r) => <tr key={r.item} style={{ borderTop: "1px solid var(--line)" }}>
+            <td style={{ padding: 4, fontWeight: 700 }}>{r.item === "poulet" ? "Poulets" : r.item === "C" ? "Œufs cassés" : `Œufs ${r.item}`}</td>
             <td style={{ textAlign: "right", padding: 4 }}>{r.on_hand == null ? "—" : n0(r.on_hand)}</td>
             <td style={{ textAlign: "right", padding: 4 }}>{n0(r.pending)}</td>
             <td style={{ textAlign: "right", padding: 4, fontWeight: 700, color: r.available != null && r.available < 0 ? "var(--error)" : undefined }}>{r.available == null ? "—" : n0(r.available)}</td></tr>)}</tbody>
@@ -178,7 +239,7 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
 
       {now && <div className="card">
         <h3 style={{ marginBottom: 2 }}>Stock réel</h3><div className="muted" style={{ marginBottom: 8 }}>Fin de journée du {short(now.d)}, en œufs</div>
-        {(() => { const mx = Math.max(...now.rows.map((r) => r.closing_physical)); return now.rows.map((r) => (
+        {(() => { const shown = now.rows.filter((r) => SIZES.includes(r.size) || r.closing_physical > 0); const mx = Math.max(1, ...shown.map((r) => r.closing_physical)); return shown.map((r) => (
           <div key={r.size} style={{ display: "grid", gridTemplateColumns: "84px 1fr 56px", alignItems: "center", gap: 8, margin: "8px 0" }}>
             <span>{SIZE_NAME[r.size] ?? r.size}</span>
             <div style={{ background: "var(--soft)", borderRadius: 6, height: 14 }}><div style={{ width: `${(r.closing_physical / mx) * 100}%`, height: 14, borderRadius: 6, background: SIZE_COLOR[r.size] }} /></div>
