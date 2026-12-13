@@ -11,6 +11,7 @@ import Approvers from "@/components/Approvers";
 import Compliance from "@/components/Compliance";
 import Notifications from "@/components/Notifications";
 import Business from "@/components/Business";
+import OwnerMoney from "@/components/OwnerMoney";
 import Catalogue from "@/components/Catalogue";
 import Stock from "@/components/Stock";
 import Purchases from "@/components/Purchases";
@@ -26,7 +27,7 @@ import Icon from "@/components/Icon";
 import Avatar from "@/components/Avatar";
 import { toAvatar } from "@/lib/image";
 
-type Tab = "messages" | "drafts" | "documents" | "business" | "insights" | "settings";
+type Tab = "home" | "messages" | "drafts" | "documents" | "business" | "settings";
 type Ctx = { business_id: string; business: string; person_id: string; name: string; others?: { business_id: string; business: string }[] };
 
 export default function Home() {
@@ -39,7 +40,7 @@ export default function Home() {
   }, []);
   useEffect(() => { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }, []);
   const [ctx, setCtx] = useState<Ctx | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>("messages");
+  const [tab, setTab] = useState<Tab>("home"); const [bizStart, setBizStart] = useState<"money" | null>(null);
   const [online, setOnline] = useState(true);
   const [pendingN, setPendingN] = useState(0); const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [full, setFull] = useState(false);
@@ -88,9 +89,10 @@ export default function Home() {
       <div className="body"><div className="card"><h3>Accès sur invitation</h3>
         <p className="muted">Ouvrez le lien d'invitation que le propriétaire vous a envoyé sur WhatsApp.</p></div></div></div>);
 
-  const TABS: { t: Tab; label: string; icon: "chat" | "clipboard" | "doc" | "briefcase" | "chart" }[] = [
-    { t: "messages", label: "Messages", icon: "chat" }, { t: "drafts", label: "À vérifier", icon: "clipboard" }, { t: "documents", label: "Factures", icon: "doc" },
-    { t: "business", label: "Entreprise", icon: "briefcase" }, { t: "insights", label: "Chiffres", icon: "chart" }];
+  // Owners and directors land on Accueil, the dashboard (P-037). Employees keep their own home (WorkerHome).
+  const TABS: { t: Tab; label: string; icon: "home" | "chat" | "clipboard" | "doc" | "briefcase" }[] = [
+    { t: "home", label: "Accueil", icon: "home" }, { t: "messages", label: "Messages", icon: "chat" }, { t: "drafts", label: "À vérifier", icon: "clipboard" },
+    { t: "documents", label: "Factures", icon: "doc" }, { t: "business", label: "Entreprise", icon: "briefcase" }];
   if (worker === null) return <div className="shell"><div className="body muted">Chargement…</div></div>;
   if (worker) {
     const back = <button className="big" style={{ margin: "8px 12px 0", width: "calc(100% - 24px)", boxSizing: "border-box", minHeight: 52, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }} onClick={() => { setHome(true); setFull(false); }}><Icon name="back" size={24} />Accueil</button>;
@@ -108,6 +110,8 @@ export default function Home() {
   const hideBar = tab === "messages" && full;
   const gear = <><button aria-label="Rechercher" onClick={() => setSearching(true)} style={{ border: 0, background: "none", minWidth: 44, minHeight: 44, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text)" }}><Icon name="search" size={24} /></button>
     <button className="iconbtn" aria-label="Réglages" onClick={() => setTab("settings")}><Icon name="sliders" size={22} /></button></>;
+  const openMoney = () => { setJump(null); setBizStart("money"); setJumpN((n) => n + 1); setTab("business"); };
+  const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   const doJump = (j: Jump) => { setSearching(false); setJump(j); setJumpN((n) => n + 1); setFull(false);
     setTab(j.to === "invoice" ? "documents" : j.to === "message" ? "messages" : "business"); };
   return (
@@ -123,15 +127,19 @@ export default function Home() {
       {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={gear} jump={jump?.to === "message" ? jump : undefined} />}
       {tab === "drafts" && <Reports ctx={ctx} />}
       {tab === "documents" && <Invoices key={"i" + jumpN} ctx={ctx} openId={jump?.to === "invoice" ? jump.id : undefined} />}
-      {tab === "business" && <BusinessArea key={"b" + jumpN} ctx={ctx} jump={jump} />}
+      {tab === "business" && <BusinessArea key={"b" + jumpN} ctx={ctx} jump={jump} start={bizStart} />}
       {searching && <GlobalSearch businessId={ctx.business_id} onClose={() => setSearching(false)} onJump={doJump} />}
-      {tab === "insights" && <Business ctx={ctx} />}
+      {tab === "home" && <div className="body">
+        <h1 className="dash-day">{today.charAt(0).toUpperCase() + today.slice(1)}</h1>
+        <OwnerMoney ctx={ctx} onOpenMoney={openMoney} />
+        <Business ctx={ctx} embedded />
+      </div>}
       {tab === "settings" && <Settings ctx={ctx} />}
       </div>
       <div className={"tabs" + (hideBar ? " narrow-hide" : "")}>
         <div className="brand">{ctx.business}</div>
         {TABS.map(({ t, label, icon }) => (
-          <button key={t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setJump(null); }}><Icon name={icon} size={22} />{label}</button>))}
+          <button key={t} className={tab === t ? "on" : ""} onClick={() => { setTab(t); setJump(null); setBizStart(null); }}><Icon name={icon} size={22} />{label}</button>))}
         <div className="grow" />
         <button className={tab === "settings" ? "on" : ""} onClick={() => setTab("settings")}><Icon name="sliders" size={22} />Réglages</button>
       </div>
@@ -139,11 +147,14 @@ export default function Home() {
   );
 }
 
-function BusinessArea({ ctx, jump }: { ctx: Ctx; jump?: Jump | null }) {
-  const [v, setV] = useState<"customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff">(jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers");
+function BusinessArea({ ctx, jump, start }: { ctx: Ctx; jump?: Jump | null; start?: "money" | null }) {
+  const [v, setV] = useState<"customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff">(start === "money" ? "money" : jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers");
+  // Coming from the dashboard lands on Argent, far right in the row: bring that button into view.
+  const on = useRef<HTMLButtonElement>(null);
+  useEffect(() => { on.current?.scrollIntoView({ inline: "center", block: "nearest" }); }, []);
   return (<>
     <div style={{ display: "flex", gap: 6, padding: "8px 12px 0", overflowX: "auto" }}>
-      {([["customers", "Clients"], ["directory", "Fournisseurs et produits"], ["sales", "Ventes"], ["stock", "Stock"], ["purchases", "Achats"], ["money", "Argent"], ["staff", "Personnel"]] as const).map(([k, t]) => <button key={k} className={v === k ? "primary" : ""} style={{ flex: "1 0 auto", minHeight: 38, padding: "0 12px" }} onClick={() => setV(k)}>{t}</button>)}
+      {([["customers", "Clients"], ["directory", "Fournisseurs et produits"], ["sales", "Ventes"], ["stock", "Stock"], ["purchases", "Achats"], ["money", "Argent"], ["staff", "Personnel"]] as const).map(([k, t]) => <button key={k} ref={v === k ? on : undefined} className={v === k ? "primary" : ""} style={{ flex: "1 0 auto", minHeight: 38, padding: "0 12px" }} onClick={() => setV(k)}>{t}</button>)}
     </div>
     {v === "customers" ? <Customers ctx={ctx} openId={jump?.to === "customer" ? jump.id : undefined} /> : v === "directory" ? <Catalogue ctx={ctx} /> : v === "sales" ? <Sales ctx={ctx} openId={jump?.to === "order" ? jump.id : undefined} /> : v === "stock" ? <Stock ctx={ctx} /> : v === "purchases" ? <Purchases ctx={ctx} /> : v === "money" ? <Money ctx={ctx} /> : <Staff ctx={ctx} />}
   </>);
