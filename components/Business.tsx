@@ -41,7 +41,8 @@ const LEVEL_COLOR: Record<Level, string> = { red: "var(--error)", amber: "var(--
 const nn = (v: number | null) => (v == null ? "—" : n0(v));
 const dec = (v: number | null) => (v == null ? "—" : v.toLocaleString("fr-FR", { maximumFractionDigits: 1 }));
 
-function FarmStatus({ ctx }: { ctx: Ctx }) {
+// wide: under the computer dashboard (P-038), whose "À surveiller" panel already lists these alerts.
+function FarmStatus({ ctx, wide }: { ctx: Ctx; wide?: boolean }) {
   const [s, setS] = useState<FarmStatusData | null>(null);
   useEffect(() => {
     let on = true;
@@ -52,7 +53,7 @@ function FarmStatus({ ctx }: { ctx: Ctx }) {
   const old = (s.age_days ?? 0) >= 2;
   return (<>
     {old && <div className="quote" style={{ margin: "0 0 12px" }}>{`Dernière fiche approuvée : ${s.as_of}, il y a ${s.age_days} jours. Les alertes et les jours d'aliment restants sont calculés à cette date.`}</div>}
-    {s.alerts.length > 0 && <div className="card">
+    {s.alerts.length > 0 && !wide && <div className="card">
       <h3 style={{ marginBottom: 2 }}>Alertes</h3>
       <div className="muted" style={{ marginBottom: 6 }}>{"D'après les fiches approuvées"}</div>
       {s.alerts.map((a, i) => <div key={i} style={{ display: "flex", gap: 8, padding: "8px 0", borderTop: i ? "1px solid var(--line)" : undefined }}>
@@ -86,16 +87,16 @@ function FarmStatus({ ctx }: { ctx: Ctx }) {
 }
 
 // A business that logs advertising spots is a TV channel (P-014): it gets its own figures.
-export default function Business({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
+export default function Business({ ctx, embedded, wide }: { ctx: Ctx; embedded?: boolean; wide?: boolean }) {
   const [kind, setKind] = useState<"farm" | "tv" | null>(null);
   useEffect(() => {
     supabase.from("record_type").select("name").eq("business_id", ctx.business_id).eq("name", "ad_spot_log").then(({ data }) => setKind(data && data.length ? "tv" : "farm"));
   }, [ctx.business_id]);
   if (!kind) return <div className={embedded ? "muted" : "body muted"}>Chargement…</div>;
-  return kind === "tv" ? <BusinessTv ctx={ctx} embedded={embedded} /> : <BusinessFarm ctx={ctx} embedded={embedded} />;
+  return kind === "tv" ? <BusinessTv ctx={ctx} embedded={embedded} /> : <BusinessFarm ctx={ctx} embedded={embedded} wide={wide} />;
 }
 
-function BusinessFarm({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
+function BusinessFarm({ ctx, embedded, wide }: { ctx: Ctx; embedded?: boolean; wide?: boolean }) {
   const body = embedded ? undefined : "body";
   const [sheets, setSheets] = useState<Sheet[]>([]); const [pays, setPays] = useState<Pay[]>([]);
   const [inv, setInv] = useState<Inv[]>([]); const [holds, setHolds] = useState<Hold[]>([]); const [busyPay, setBusyPay] = useState<string | null>(null); const [linked, setLinked] = useState<Set<string>>(new Set()); const [linking, setLinking] = useState<string | null>(null);
@@ -140,7 +141,7 @@ function BusinessFarm({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
   const now = sheets[sheets.length - 1];
 
   if (!loaded) return <div className={embedded ? "muted" : "body muted"}>Chargement…</div>;
-  if (!sheets.length) return <div className={body}><FarmStatus ctx={ctx} /><div className="card"><h3>{"Production d'œufs"}</h3><p className="muted">{"Aucune fiche de production approuvée pour l'instant. Approuvez des fiches dans l'onglet À vérifier et elles apparaîtront ici."}</p></div><Ask ctx={ctx} /></div>;
+  if (!sheets.length) return <div className={body}><FarmStatus ctx={ctx} wide={wide} /><div className="card"><h3>{"Production d'œufs"}</h3><p className="muted">{"Aucune fiche de production approuvée pour l'instant. Approuvez des fiches dans l'onglet À vérifier et elles apparaîtront ici."}</p></div><Ask ctx={ctx} /></div>;
 
   // chart geometry
   const W = 340, H = 190, L = 34, B = 24, T = 8, bw = (W - L) / sheets.length;
@@ -151,15 +152,16 @@ function BusinessFarm({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
 
   return (
     <div className={body}>
-      <FarmStatus ctx={ctx} />
+      <FarmStatus ctx={ctx} wide={wide} />
       <div className="card">
         <h3 style={{ marginBottom: 2 }}>{last7.length > 1 ? `${last7.length} dernières fiches` : "Dernière fiche"}</h3>
         <div className="muted" style={{ marginBottom: 10 }}>{last7.length > 1 ? `Du ${short(last7[0].d)} au ${short(last7[last7.length - 1].d)}` : `Le ${short(last7[0].d)}`} · chiffres approuvés uniquement</div>
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+        <div style={{ display: "grid", gridTemplateColumns: wide ? "1fr 1fr 1fr" : "1fr 1fr", gap: 10 }}>
           <Tile label="Œufs produits" value={n0(kpi.prod)} />
           <Tile label="Alvéoles sorties" value={n0(kpi.trays)} />
           <Tile label="Écart de stock" value={(kpi.gap > 0 ? "+" : "") + n0(kpi.gap)} note={kpi.gap < 0 ? "œufs en moins que dans le livre" : "œufs en plus que dans le livre"} />
-          <Tile label="Encaissé (14 j)" value={n0(kpi.paid) + " FCFA"} />
+          {/* On the computer dashboard the money figures come from Argent (P-038); this one only counts payments sent by message. */}
+          {!wide && <Tile label="Encaissé (14 j)" value={n0(kpi.paid) + " FCFA"} />}
         </div>
       </div>
 
@@ -256,11 +258,11 @@ function BusinessFarm({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
           <span><b>{a.gap > 0 ? "+" : ""}{n0(a.gap)}</b> <span className="muted">à vérifier</span></span></div>)}
       </div>
 
-      <div className="card">
+      {pays.length > 0 && <div className="card">
         <h3 style={{ marginBottom: 6 }}>Paiements reçus</h3>
         {pays.slice(0, 6).map((p, i) => <div key={i} style={{ display: "flex", justifyContent: "space-between", gap: 8, padding: "8px 0", borderTop: i ? "1px solid var(--line)" : undefined }}>
           <span>{p.customer}<div className="muted" style={{ fontSize: 12 }}>{short(p.at)} · {p.method}</div></span><b style={{ whiteSpace: "nowrap" }}>{n0(p.amount)} FCFA</b></div>)}
-      </div>
+      </div>}
 
       <Ask ctx={ctx} />
     </div>
