@@ -11,7 +11,8 @@ import Approvers from "@/components/Approvers";
 import Compliance from "@/components/Compliance";
 import Notifications from "@/components/Notifications";
 import Business from "@/components/Business";
-import OwnerMoney from "@/components/OwnerMoney";
+import OwnerMoney, { useWidth } from "@/components/OwnerMoney";
+import OwnerDashboard, { type OpenTo } from "@/components/OwnerDashboard";
 import Catalogue from "@/components/Catalogue";
 import Stock from "@/components/Stock";
 import Purchases from "@/components/Purchases";
@@ -40,7 +41,7 @@ export default function Home() {
   }, []);
   useEffect(() => { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }, []);
   const [ctx, setCtx] = useState<Ctx | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>("home"); const [bizStart, setBizStart] = useState<"money" | null>(null);
+  const [tab, setTab] = useState<Tab>("home"); const [bizStart, setBizStart] = useState<View | null>(null);
   const [online, setOnline] = useState(true);
   const [pendingN, setPendingN] = useState(0); const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [full, setFull] = useState(false);
@@ -110,7 +111,10 @@ export default function Home() {
   const hideBar = tab === "messages" && full;
   const gear = <><button aria-label="Rechercher" onClick={() => setSearching(true)} style={{ border: 0, background: "none", minWidth: 44, minHeight: 44, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text)" }}><Icon name="search" size={24} /></button>
     <button className="iconbtn" aria-label="Réglages" onClick={() => setTab("settings")}><Icon name="sliders" size={22} /></button></>;
-  const openMoney = () => { setJump(null); setBizStart("money"); setJumpN((n) => n + 1); setTab("business"); };
+  // From the dashboard to the screen that holds the detail (P-038).
+  const openTo = (to: OpenTo) => { setJump(null); setFull(false);
+    if (to === "drafts" || to === "documents") { setTab(to); return; }
+    setBizStart(to); setJumpN((n) => n + 1); setTab("business"); };
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   const doJump = (j: Jump) => { setSearching(false); setJump(j); setJumpN((n) => n + 1); setFull(false);
     setTab(j.to === "invoice" ? "documents" : j.to === "message" ? "messages" : "business"); };
@@ -129,11 +133,7 @@ export default function Home() {
       {tab === "documents" && <Invoices key={"i" + jumpN} ctx={ctx} openId={jump?.to === "invoice" ? jump.id : undefined} />}
       {tab === "business" && <BusinessArea key={"b" + jumpN} ctx={ctx} jump={jump} start={bizStart} />}
       {searching && <GlobalSearch businessId={ctx.business_id} onClose={() => setSearching(false)} onJump={doJump} />}
-      {tab === "home" && <div className="body">
-        <h1 className="dash-day">{today.charAt(0).toUpperCase() + today.slice(1)}</h1>
-        <OwnerMoney ctx={ctx} onOpenMoney={openMoney} />
-        <Business ctx={ctx} embedded />
-      </div>}
+      {tab === "home" && <OwnerHome ctx={ctx} title={today.charAt(0).toUpperCase() + today.slice(1)} onOpen={openTo} />}
       {tab === "settings" && <Settings ctx={ctx} />}
       </div>
       <div className={"tabs" + (hideBar ? " narrow-hide" : "")}>
@@ -147,13 +147,32 @@ export default function Home() {
   );
 }
 
-function BusinessArea({ ctx, jump, start }: { ctx: Ctx; jump?: Jump | null; start?: "money" | null }) {
-  const [v, setV] = useState<"customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff">(start === "money" ? "money" : jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers");
+type View = "customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff";
+
+// Accueil: on a computer wide enough, the full dashboard (P-038); otherwise the short version (P-037).
+function OwnerHome({ ctx, title, onOpen }: { ctx: Ctx; title: string; onOpen: (to: OpenTo) => void }) {
+  const [ref, W] = useWidth<HTMLDivElement>();
+  const wide = W >= 1000;
+  return (<div ref={ref} className={"body" + (wide ? " dash" : "")}>
+    <h1 className="dash-day">{title}</h1>
+    {W === 0 ? null : wide ? <>
+      <OwnerDashboard ctx={ctx} onOpen={onOpen} />
+      <h2 className="dash-sec">Fiches de production, livraisons et paiements</h2>
+      <div className="legacy"><Business ctx={ctx} embedded wide /></div>
+    </> : <>
+      <OwnerMoney ctx={ctx} onOpenMoney={() => onOpen("money")} />
+      <Business ctx={ctx} embedded />
+    </>}
+  </div>);
+}
+
+function BusinessArea({ ctx, jump, start }: { ctx: Ctx; jump?: Jump | null; start?: View | null }) {
+  const [v, setV] = useState<View>(start ?? (jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers"));
   // Coming from the dashboard lands on Argent, far right in the row: bring that button into view.
   const on = useRef<HTMLButtonElement>(null);
   useEffect(() => { on.current?.scrollIntoView({ inline: "center", block: "nearest" }); }, []);
   return (<>
-    <div style={{ display: "flex", gap: 6, padding: "8px 12px 0", overflowX: "auto" }}>
+    <div className="subnav" style={{ display: "flex", gap: 6, padding: "8px 12px 0", overflowX: "auto" }}>
       {([["customers", "Clients"], ["directory", "Fournisseurs et produits"], ["sales", "Ventes"], ["stock", "Stock"], ["purchases", "Achats"], ["money", "Argent"], ["staff", "Personnel"]] as const).map(([k, t]) => <button key={k} ref={v === k ? on : undefined} className={v === k ? "primary" : ""} style={{ flex: "1 0 auto", minHeight: 38, padding: "0 12px" }} onClick={() => setV(k)}>{t}</button>)}
     </div>
     {v === "customers" ? <Customers ctx={ctx} openId={jump?.to === "customer" ? jump.id : undefined} /> : v === "directory" ? <Catalogue ctx={ctx} /> : v === "sales" ? <Sales ctx={ctx} openId={jump?.to === "order" ? jump.id : undefined} /> : v === "stock" ? <Stock ctx={ctx} /> : v === "purchases" ? <Purchases ctx={ctx} /> : v === "money" ? <Money ctx={ctx} /> : <Staff ctx={ctx} />}
