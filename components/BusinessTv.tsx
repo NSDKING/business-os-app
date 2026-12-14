@@ -16,7 +16,8 @@ const n0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
 const short = (d: Date) => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
 const parseDate = (s: string) => { const [d, m, y] = s.split("/").map(Number); return new Date(y, m - 1, d); };
 
-export default function BusinessTv({ ctx }: { ctx: Ctx }) {
+export default function BusinessTv({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
+  const body = embedded ? undefined : "body";
   const [logs, setLogs] = useState<Log[]>([]); const [contracts, setContracts] = useState<Contract[]>([]); const [pays, setPays] = useState<Pay[]>([]);
   const [inc, setInc] = useState<Incident[]>([]); const [news, setNews] = useState<News[]>([]); const [loaded, setLoaded] = useState(false);
 
@@ -57,15 +58,15 @@ export default function BusinessTv({ ctx }: { ctx: Ctx }) {
     return { planned, aired, rate: planned ? (aired / planned) * 100 : 0, collected, due, toRerun, mins, per };
   }, [logs, pays, contracts, inc]);
 
-  if (!loaded) return <div className="body muted">Chargement…</div>;
-  if (!logs.length && !contracts.length) return <div className="body"><div className="card"><h3>Insights</h3><p className="muted">Aucun chiffre approuvé pour l'instant. Approuvez des rapports dans l'onglet Rapports et ils apparaîtront ici.</p></div><Ask ctx={ctx} /></div>;
+  if (!loaded) return <div className={embedded ? "muted" : "body muted"}>Chargement…</div>;
+  if (!logs.length && !contracts.length) return <div className={body}><div className="card"><h3>Insights</h3><p className="muted">Aucun chiffre approuvé pour l'instant. Approuvez des rapports dans l'onglet Rapports et ils apparaîtront ici.</p></div><Ask ctx={ctx} /></div>;
 
   const W = 340, H = 170, L = 30, B = 24, T = 8, bw = (W - L) / Math.max(logs.length, 1);
   const maxV = Math.max(1, ...logs.map((x) => x.planned)), top = Math.ceil(maxV / 5) * 5;
   const y = (v: number) => T + (H - T - B) * (1 - v / top);
 
   return (
-    <div className="body">
+    <div className={body}>
       <div className="card">
         <h3 style={{ marginBottom: 2 }}>Antenne et publicité</h3>
         <div className="muted" style={{ marginBottom: 10 }}>7 derniers jours, chiffres approuvés uniquement</div>

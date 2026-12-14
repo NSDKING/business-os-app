@@ -1,5 +1,5 @@
 "use client";
-// Argent (P-024): accounts, cash book, receipts against invoices, supplier payments, expenses, transfers, simple profit and loss (cash basis).
+// Argent (P-024): accounts (each on a site, P-037), cash book, receipts against invoices, supplier payments, expenses, transfers, simple profit and loss (cash basis).
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
@@ -26,17 +26,23 @@ export default function Money({ ctx }: { ctx: Ctx }) {
   const [form, setForm] = useState<"" | "account" | "expense" | "transfer">("");
   const [f, setF] = useState({ name: "", kind: "cash", opening: "", amount: "", category: "", note: "", to: "" });
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState("");
+  const [units, setUnits] = useState<{ id: string; name: string }[]>([]); const [siteOf, setSiteOf] = useState<Record<string, string | null>>({});
+  const [site, setSite] = useState<string>(""); const [newSite, setNewSite] = useState(""); const [moving, setMoving] = useState("");
 
   const load = useCallback(async () => {
     const now = new Date(); const from = new Date(now.getFullYear(), now.getMonth() - month, 1); const to = month ? new Date(now.getFullYear(), now.getMonth(), 0) : now;
-    const [{ data: s }, { data: iv }, { data: pe }, { data: po }, { data: en }, { data: rt }] = await Promise.all([
+    const [{ data: s }, { data: iv }, { data: pe }, { data: po }, { data: en }, { data: rt }, { data: us }, { data: ma }] = await Promise.all([
       supabase.rpc("money_summary", { p_business: ctx.business_id, p_from: iso(from), p_to: iso(to) }),
       supabase.from("invoice").select("id,number,customer,total_fcfa,ttc_fcfa").eq("business_id", ctx.business_id).eq("status", "issued"),
       supabase.from("money_entry").select("invoice_id,source_record_id,amount_fcfa").eq("business_id", ctx.business_id).is("voided_at", null).or("invoice_id.not.is.null,source_record_id.not.is.null"),
       supabase.from("purchase_order").select("id,number,supplier_name,supplier_invoice_fcfa").eq("business_id", ctx.business_id).not("supplier_invoice_fcfa", "is", null).is("paid_at", null).neq("status", "cancelled"),
       supabase.from("money_entry").select("id,account_id,amount_fcfa,kind,category,party,note,occurred_on").eq("business_id", ctx.business_id).is("voided_at", null).order("occurred_on", { ascending: false }).order("created_at", { ascending: false }).limit(15),
       supabase.from("record_type").select("id").eq("business_id", ctx.business_id).eq("name", "payment").limit(1),
+      supabase.from("unit").select("id,name").eq("business_id", ctx.business_id).order("name"),
+      supabase.from("money_account").select("id,unit_id").eq("business_id", ctx.business_id),
     ]);
+    setUnits((us ?? []) as { id: string; name: string }[]);
+    setSiteOf(Object.fromEntries(((ma ?? []) as { id: string; unit_id: string | null }[]).map((a) => [a.id, a.unit_id])));
     const sm = s as Summary | null; setSum(sm); if (sm?.accounts.length && !sm.accounts.some((a) => a.id === acct)) setAcct(sm.accounts[0].id);
     const paid = new Map<string, number>(); const used = new Set<string>();
     for (const e of (pe ?? []) as { invoice_id: string | null; source_record_id: string | null; amount_fcfa: number }[]) { if (e.invoice_id) paid.set(e.invoice_id, (paid.get(e.invoice_id) ?? 0) + e.amount_fcfa); if (e.source_record_id) used.add(e.source_record_id); }
@@ -61,6 +67,23 @@ export default function Money({ ctx }: { ctx: Ctx }) {
   const accounts = sum?.accounts ?? [];
   const total = accounts.reduce((t, a) => t + a.balance, 0);
   const accName = (id: string) => accounts.find((a) => a.id === id)?.name ?? "";
+  const unitName = (id: string | null | undefined) => units.find((u) => u.id === id)?.name;
+  // Create the account on its site; a new site name is added to the business first.
+  async function createAccount() {
+    let unit: string | null = site && site !== "new" ? site : null;
+    if (site === "new" && newSite.trim()) {
+      const { data, error } = await supabase.rpc("create_site", { p_business: ctx.business_id, p_name: newSite.trim() });
+      if (error) return { error };
+      unit = (data as string) ?? null;
+    }
+    return supabase.rpc("create_money_account", { p_business: ctx.business_id, p_name: f.name, p_kind: f.kind, p_opening: num(f.opening) || 0, p_id: crypto.randomUUID(), p_unit: unit });
+  }
+  const sitePick = (value: string, onPick: (v: string) => void, allowNew?: boolean) => (
+    <div className="chips" style={{ flexWrap: "wrap" }}>
+      {units.map((u) => <button key={u.id} className={value === u.id ? "on" : ""} onClick={() => onPick(u.id)}>{u.name}</button>)}
+      <button className={value === "" ? "on" : ""} onClick={() => onPick("")}>Sans site</button>
+      {allowNew && <button className={value === "new" ? "on" : ""} onClick={() => onPick("new")}>Autre site…</button>}
+    </div>);
   const AccSelect = <select style={sel} value={acct} onChange={(e) => setAcct(e.target.value)}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>;
 
   if (sum === null) return <div className="body muted">Chargement…</div>;
@@ -69,7 +92,13 @@ export default function Money({ ctx }: { ctx: Ctx }) {
     {msg && <div className="card" style={{ color: msg.startsWith("Impossible") ? "var(--error)" : undefined }}>{msg}</div>}
     <div className="card"><h3 style={{ marginBottom: 6 }}>Comptes</h3>
       {accounts.length === 0 && <p className="muted">Créez d'abord un compte (caisse, mobile money, banque) avec son solde de départ.</p>}
-      {accounts.map((a) => <div key={a.id} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderTop: "1px solid var(--line)" }}><span>{a.name} <span className="muted" style={{ fontSize: 12 }}>{KIND[a.kind]}</span></span><b>{n0(a.balance)} FCFA</b></div>)}
+      {accounts.map((a) => <div key={a.id} style={{ padding: "6px 0", borderTop: "1px solid var(--line)" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+          <span>{a.name}<div className="muted" style={{ fontSize: 12 }}>{KIND[a.kind]}, {unitName(siteOf[a.id]) ?? "sans site"}</div></span>
+          <span style={{ textAlign: "right" }}><b style={{ whiteSpace: "nowrap" }}>{n0(a.balance)} FCFA</b>
+            {can && <div><button style={{ minHeight: 36, padding: "0 2px", border: 0, background: "none", color: "var(--primary)", fontSize: 13, textDecoration: "underline" }} onClick={() => setMoving(moving === a.id ? "" : a.id)}>{moving === a.id ? "Fermer" : "Changer de site"}</button></div>}</span></div>
+        {moving === a.id && sitePick(siteOf[a.id] ?? "", (v) => act("site" + a.id, () => supabase.rpc("set_money_account_site", { p_account: a.id, p_unit: v || null }), "Site enregistré.").then(() => setMoving("")))}
+      </div>)}
       {accounts.length > 1 && <div style={{ display: "flex", justifyContent: "space-between", paddingTop: 6, borderTop: "1px solid var(--line)" }}><b>Total</b><b>{n0(total)} FCFA</b></div>}
       {can && <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
         <button style={{ minHeight: 38 }} onClick={() => setForm(form === "account" ? "" : "account")}>+ Compte</button>
@@ -78,8 +107,11 @@ export default function Money({ ctx }: { ctx: Ctx }) {
       {form === "account" && <div style={{ marginTop: 10 }}>
         <p><input placeholder="Nom (ex. Caisse, MTN MoMo)" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></p>
         <div className="chips">{Object.entries(KIND).map(([k, t]) => <button key={k} className={f.kind === k ? "on" : ""} onClick={() => setF({ ...f, kind: k })}>{t}</button>)}</div>
+        <p className="muted" style={{ margin: "4px 0" }}>Site de ce compte</p>
+        {sitePick(site, setSite, true)}
+        {site === "new" && <p style={{ marginTop: 0 }}><input placeholder="Nom du nouveau site" value={newSite} onChange={(e) => setNewSite(e.target.value)} /></p>}
         <p><input inputMode="numeric" placeholder="Solde de départ (FCFA)" value={f.opening} onChange={(e) => setF({ ...f, opening: e.target.value })} /></p>
-        <button className="primary" disabled={busy === "acc" || !f.name.trim()} onClick={() => act("acc", () => supabase.rpc("create_money_account", { p_business: ctx.business_id, p_name: f.name, p_kind: f.kind, p_opening: num(f.opening) || 0, p_id: crypto.randomUUID() }), "Compte créé.").then(() => { setForm(""); setF({ ...f, name: "", opening: "" }); })}>Créer</button></div>}
+        <button className="primary" disabled={busy === "acc" || !f.name.trim() || (site === "new" && newSite.trim().length < 2)} onClick={() => act("acc", createAccount, "Compte créé.").then(() => { setForm(""); setF({ ...f, name: "", opening: "" }); setNewSite(""); })}>Créer</button></div>}
       {form === "expense" && <div style={{ marginTop: 10 }}>
         <p>{AccSelect}</p>
         <p><input inputMode="numeric" placeholder="Montant (FCFA)" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></p>

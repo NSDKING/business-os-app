@@ -86,16 +86,17 @@ function FarmStatus({ ctx }: { ctx: Ctx }) {
 }
 
 // A business that logs advertising spots is a TV channel (P-014): it gets its own figures.
-export default function Business({ ctx }: { ctx: Ctx }) {
+export default function Business({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
   const [kind, setKind] = useState<"farm" | "tv" | null>(null);
   useEffect(() => {
     supabase.from("record_type").select("name").eq("business_id", ctx.business_id).eq("name", "ad_spot_log").then(({ data }) => setKind(data && data.length ? "tv" : "farm"));
   }, [ctx.business_id]);
-  if (!kind) return <div className="body muted">Chargement…</div>;
-  return kind === "tv" ? <BusinessTv ctx={ctx} /> : <BusinessFarm ctx={ctx} />;
+  if (!kind) return <div className={embedded ? "muted" : "body muted"}>Chargement…</div>;
+  return kind === "tv" ? <BusinessTv ctx={ctx} embedded={embedded} /> : <BusinessFarm ctx={ctx} embedded={embedded} />;
 }
 
-function BusinessFarm({ ctx }: { ctx: Ctx }) {
+function BusinessFarm({ ctx, embedded }: { ctx: Ctx; embedded?: boolean }) {
+  const body = embedded ? undefined : "body";
   const [sheets, setSheets] = useState<Sheet[]>([]); const [pays, setPays] = useState<Pay[]>([]);
   const [inv, setInv] = useState<Inv[]>([]); const [holds, setHolds] = useState<Hold[]>([]); const [busyPay, setBusyPay] = useState<string | null>(null); const [linked, setLinked] = useState<Set<string>>(new Set()); const [linking, setLinking] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false); const [sel, setSel] = useState<number | null>(null); const [table, setTable] = useState(false);
@@ -138,8 +139,8 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
   const alerts = useMemo(() => sheets.flatMap((s) => s.rows.filter((r) => Math.abs(r.gap) >= 20).map((r) => ({ d: s.d, size: r.size, gap: r.gap }))).reverse(), [sheets]);
   const now = sheets[sheets.length - 1];
 
-  if (!loaded) return <div className="body muted">Chargement…</div>;
-  if (!sheets.length) return <div className="body"><FarmStatus ctx={ctx} /><div className="card"><h3>{"Production d'œufs"}</h3><p className="muted">{"Aucune fiche de production approuvée pour l'instant. Approuvez des fiches dans l'onglet À vérifier et elles apparaîtront ici."}</p></div><Ask ctx={ctx} /></div>;
+  if (!loaded) return <div className={embedded ? "muted" : "body muted"}>Chargement…</div>;
+  if (!sheets.length) return <div className={body}><FarmStatus ctx={ctx} /><div className="card"><h3>{"Production d'œufs"}</h3><p className="muted">{"Aucune fiche de production approuvée pour l'instant. Approuvez des fiches dans l'onglet À vérifier et elles apparaîtront ici."}</p></div><Ask ctx={ctx} /></div>;
 
   // chart geometry
   const W = 340, H = 190, L = 34, B = 24, T = 8, bw = (W - L) / sheets.length;
@@ -149,7 +150,7 @@ function BusinessFarm({ ctx }: { ctx: Ctx }) {
   const cur = sel != null ? sheets[sel] : null;
 
   return (
-    <div className="body">
+    <div className={body}>
       <FarmStatus ctx={ctx} />
       <div className="card">
         <h3 style={{ marginBottom: 2 }}>{last7.length > 1 ? `${last7.length} dernières fiches` : "Dernière fiche"}</h3>
