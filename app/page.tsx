@@ -1,17 +1,20 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { supabase, type Channel, type Draft, type Message } from "@/lib/supabase";
+import { supabase, type Channel, type Message } from "@/lib/supabase";
 import { enqueue, flushQueue, readQueue } from "@/lib/queue";
 import { flushActions, readActions, readConflicts, wipeLocalCopy, type Conflict } from "@/lib/offline";
 import ConflictDrafts from "@/components/ConflictDrafts";
 import WorkerHome from "@/components/WorkerHome";
 import GlobalSearch, { type Jump } from "@/components/GlobalSearch";
-import ReviewCard from "@/components/ReviewCard";
+import Reports from "@/components/Reports";
 import Approvers from "@/components/Approvers";
+import MoneyViewers from "@/components/MoneyViewers";
+import { MAINTAIN, MONEY } from "@/components/useCan";
 import Compliance from "@/components/Compliance";
 import Notifications from "@/components/Notifications";
 import Business from "@/components/Business";
-import OwnerMoney from "@/components/OwnerMoney";
+import OwnerMoney, { useWidth } from "@/components/OwnerMoney";
+import OwnerDashboard, { type OpenTo } from "@/components/OwnerDashboard";
 import Catalogue from "@/components/Catalogue";
 import Stock from "@/components/Stock";
 import Purchases from "@/components/Purchases";
@@ -19,7 +22,6 @@ import Money from "@/components/Money";
 import Sales from "@/components/Sales";
 import Staff from "@/components/Staff";
 import Customers from "@/components/Customers";
-import AddSheet from "@/components/AddSheet";
 import Discussions from "@/components/Discussions";
 import Invoices from "@/components/Invoices";
 import Chats from "@/components/Chats";
@@ -40,13 +42,13 @@ export default function Home() {
   }, []);
   useEffect(() => { if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {}); }, []);
   const [ctx, setCtx] = useState<Ctx | null | undefined>(undefined);
-  const [tab, setTab] = useState<Tab>("home"); const [bizStart, setBizStart] = useState<"money" | null>(null);
+  const [tab, setTab] = useState<Tab>("home"); const [bizStart, setBizStart] = useState<View | null>(null);
   const [online, setOnline] = useState(true);
   const [pendingN, setPendingN] = useState(0); const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [full, setFull] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [searching, setSearching] = useState(false); const [jump, setJump] = useState<Jump | null>(null); const [jumpN, setJumpN] = useState(0);
-  const [worker, setWorker] = useState<boolean | null>(null); const [home, setHome] = useState(true);
+  const [worker, setWorker] = useState<boolean | null>(null); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -65,9 +67,11 @@ export default function Home() {
       if (me?.length) {
         const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).eq("permission", "appoint").is("revoked_at", null).limit(1);
         setIsAdmin(!!g?.length);
-        const { data: mg } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint"]).is("revoked_at", null).limit(1);
+        const { data: mg } = await supabase.from("role_grant").select("permission").eq("member_id", me[0].id).in("permission", MAINTAIN).is("revoked_at", null);
+        setMoney(!!mg?.some((x) => MONEY.includes(x.permission)));
         let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
         setWorker(preview || !mg?.length);
+        setSample(preview && /d[ée]mo/i.test(names.get(m.business_id) ?? ""));
       } else setWorker(true);
     })();
   }, []);
@@ -92,7 +96,7 @@ export default function Home() {
   // Owners and directors land on Accueil, the dashboard (P-037). Employees keep their own home (WorkerHome).
   const TABS: { t: Tab; label: string; icon: "home" | "chat" | "clipboard" | "doc" | "briefcase" }[] = [
     { t: "home", label: "Accueil", icon: "home" }, { t: "messages", label: "Messages", icon: "chat" }, { t: "drafts", label: "À vérifier", icon: "clipboard" },
-    { t: "documents", label: "Factures", icon: "doc" }, { t: "business", label: "Entreprise", icon: "briefcase" }];
+    ...(money ? [{ t: "documents" as const, label: "Factures", icon: "doc" as const }] : []), { t: "business", label: "Entreprise", icon: "briefcase" }];
   if (worker === null) return <div className="shell"><div className="body muted">Chargement…</div></div>;
   if (worker) {
     const back = <button className="big" style={{ margin: "8px 12px 0", width: "calc(100% - 24px)", boxSizing: "border-box", minHeight: 52, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }} onClick={() => { setHome(true); setFull(false); }}><Icon name="back" size={24} />Accueil</button>;
@@ -100,24 +104,27 @@ export default function Home() {
       {!online && <div className="offline">Pas de réseau · vos envois partiront tout seuls dès que le réseau revient{pendingN ? ` (${pendingN} en attente)` : ""}</div>}
       {online && pendingN > 0 && <div className="offline">Envoi en cours… ({pendingN})</div>}
       {home && <div style={{ padding: "8px 12px 0" }}><ConflictDrafts /></div>}
-      {home ? <WorkerHome ctx={ctx} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
+      {home ? <WorkerHome sample={sample} ctx={ctx} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
         {back}
         {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
         {tab === "settings" && <Settings ctx={ctx} />}
 </>}
     </div></div>);
   }
-  const hideBar = tab === "messages" && full;
+  const hideBar = (tab === "messages" || tab === "drafts") && full;
   const gear = <><button aria-label="Rechercher" onClick={() => setSearching(true)} style={{ border: 0, background: "none", minWidth: 44, minHeight: 44, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text)" }}><Icon name="search" size={24} /></button>
     <button className="iconbtn" aria-label="Réglages" onClick={() => setTab("settings")}><Icon name="sliders" size={22} /></button></>;
-  const openMoney = () => { setJump(null); setBizStart("money"); setJumpN((n) => n + 1); setTab("business"); };
+  // From the dashboard to the screen that holds the detail (P-038).
+  const openTo = (to: OpenTo) => { setJump(null); setFull(false);
+    if (to === "drafts" || to === "documents") { setTab(to); return; }
+    setBizStart(to); setJumpN((n) => n + 1); setTab("business"); };
   const today = new Date().toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long" });
   const doJump = (j: Jump) => { setSearching(false); setJump(j); setJumpN((n) => n + 1); setFull(false);
     setTab(j.to === "invoice" ? "documents" : j.to === "message" ? "messages" : "business"); };
   return (
     <div className="shell">
       <div className="main">
-      {tab !== "messages" && <div className="top"><span>{tab === "settings" ? "Réglages" : ctx.business}</span><span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="muted" style={{ fontSize: 14, fontWeight: 400 }}>{ctx.name}</span>{tab !== "settings" && gear}</span></div>}
+      {tab !== "messages" && !(tab === "drafts" && full) && <div className="top"><span>{tab === "settings" ? "Réglages" : ctx.business}</span><span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="muted" style={{ fontSize: 14, fontWeight: 400 }}>{ctx.name}</span>{tab !== "settings" && gear}</span></div>}
       {!online && <div className="offline">Hors ligne · tout ce que vous faites partira dès le retour du réseau{pendingN ? ` (${pendingN} en attente)` : ""}</div>}
       {online && pendingN > 0 && <div className="offline">Envoi en cours… ({pendingN} en attente)</div>}
       {conflicts.length > 0 && <div className="card" style={{ margin: "8px 12px", borderLeft: "4px solid var(--pending)" }}>
@@ -125,15 +132,11 @@ export default function Home() {
         {conflicts.map((c) => <div key={c.id} className="muted" style={{ fontSize: 13 }}>{c.name} · {new Date(c.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} : {c.reason}. </div>)}
         <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Détails et choix (refaire ou abandonner) dans l'onglet À vérifier.</div></div>}
       {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={gear} jump={jump?.to === "message" ? jump : undefined} />}
-      {tab === "drafts" && <Reports ctx={ctx} />}
+      {tab === "drafts" && <Reports ctx={ctx} onFull={setFull} />}
       {tab === "documents" && <Invoices key={"i" + jumpN} ctx={ctx} openId={jump?.to === "invoice" ? jump.id : undefined} />}
-      {tab === "business" && <BusinessArea key={"b" + jumpN} ctx={ctx} jump={jump} start={bizStart} />}
+      {tab === "business" && <BusinessArea key={"b" + jumpN} money={money} ctx={ctx} jump={jump} start={bizStart} />}
       {searching && <GlobalSearch businessId={ctx.business_id} onClose={() => setSearching(false)} onJump={doJump} />}
-      {tab === "home" && <div className="body">
-        <h1 className="dash-day">{today.charAt(0).toUpperCase() + today.slice(1)}</h1>
-        <OwnerMoney ctx={ctx} onOpenMoney={openMoney} />
-        <Business ctx={ctx} embedded />
-      </div>}
+      {tab === "home" && <OwnerHome money={money} ctx={ctx} title={today.charAt(0).toUpperCase() + today.slice(1)} onOpen={openTo} />}
       {tab === "settings" && <Settings ctx={ctx} />}
       </div>
       <div className={"tabs" + (hideBar ? " narrow-hide" : "")}>
@@ -147,14 +150,33 @@ export default function Home() {
   );
 }
 
-function BusinessArea({ ctx, jump, start }: { ctx: Ctx; jump?: Jump | null; start?: "money" | null }) {
-  const [v, setV] = useState<"customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff">(start === "money" ? "money" : jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers");
+type View = "customers" | "directory" | "sales" | "stock" | "purchases" | "money" | "staff";
+
+// Accueil: on a computer wide enough, the full dashboard (P-038); otherwise the short version (P-037).
+function OwnerHome({ ctx, money, title, onOpen }: { ctx: Ctx; money: boolean; title: string; onOpen: (to: OpenTo) => void }) {
+  const [ref, W] = useWidth<HTMLDivElement>();
+  const wide = W >= 1000 && money; // without the money right: the farm's figures only
+  return (<div ref={ref} className={"body" + (wide ? " dash" : "")}>
+    <h1 className="dash-day">{title}</h1>
+    {W === 0 ? null : wide ? <>
+      <OwnerDashboard ctx={ctx} onOpen={onOpen} />
+      <h2 className="dash-sec">Fiches de production, livraisons et paiements</h2>
+      <div className="legacy"><Business ctx={ctx} embedded wide /></div>
+    </> : <>
+      {money && <OwnerMoney ctx={ctx} onOpenMoney={() => onOpen("money")} />}
+      <Business ctx={ctx} embedded />
+    </>}
+  </div>);
+}
+
+function BusinessArea({ ctx, money, jump, start }: { ctx: Ctx; money: boolean; jump?: Jump | null; start?: View | null }) {
+  const [v, setV] = useState<View>(start ?? (jump?.to === "order" ? "sales" : jump?.to === "supplier" ? "directory" : "customers"));
   // Coming from the dashboard lands on Argent, far right in the row: bring that button into view.
   const on = useRef<HTMLButtonElement>(null);
   useEffect(() => { on.current?.scrollIntoView({ inline: "center", block: "nearest" }); }, []);
   return (<>
-    <div style={{ display: "flex", gap: 6, padding: "8px 12px 0", overflowX: "auto" }}>
-      {([["customers", "Clients"], ["directory", "Fournisseurs et produits"], ["sales", "Ventes"], ["stock", "Stock"], ["purchases", "Achats"], ["money", "Argent"], ["staff", "Personnel"]] as const).map(([k, t]) => <button key={k} ref={v === k ? on : undefined} className={v === k ? "primary" : ""} style={{ flex: "1 0 auto", minHeight: 38, padding: "0 12px" }} onClick={() => setV(k)}>{t}</button>)}
+    <div className="subnav" style={{ display: "flex", gap: 6, padding: "8px 12px 0", overflowX: "auto" }}>
+      {([["customers", "Clients"], ["directory", "Fournisseurs et produits"], ["sales", "Ventes"], ["stock", "Stock"], ["purchases", "Achats"], ["money", "Argent"], ["staff", "Personnel"]] as const).filter(([k]) => money || ["customers", "directory", "stock"].includes(k)).map(([k, t]) => <button key={k} ref={v === k ? on : undefined} className={v === k ? "primary" : ""} style={{ flex: "1 0 auto", minHeight: 38, padding: "0 12px" }} onClick={() => setV(k)}>{t}</button>)}
     </div>
     {v === "customers" ? <Customers ctx={ctx} openId={jump?.to === "customer" ? jump.id : undefined} /> : v === "directory" ? <Catalogue ctx={ctx} /> : v === "sales" ? <Sales ctx={ctx} openId={jump?.to === "order" ? jump.id : undefined} /> : v === "stock" ? <Stock ctx={ctx} /> : v === "purchases" ? <Purchases ctx={ctx} /> : v === "money" ? <Money ctx={ctx} /> : <Staff ctx={ctx} />}
   </>);
@@ -170,61 +192,6 @@ function MessagesArea({ ctx, online, isAdmin, onQueue, onFull, full, gear, jump,
     </div>}
     {v === "team" || full || simple ? <Chats simple={simple} ctx={ctx} online={online} isAdmin={isAdmin} onQueue={onQueue} onFull={onFull} jump={jump} /> : <Discussions ctx={ctx} />}
   </>);
-}
-
-function Reports({ ctx }: { ctx: Ctx }) {
-  const [adding, setAdding] = useState(false);
-  const [drafts, setDrafts] = useState<(Draft & { rt?: string; kind?: string; src?: string; ev?: string; photo?: string })[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [rights, setRights] = useState<{ all: boolean; types: Set<string>; byType: Map<string, string[]>; everyone: string[] }>({ all: false, types: new Set(), byType: new Map(), everyone: [] });
-  const load = useCallback(async () => {
-    // who may approve what (set by the owner in Réglages)
-    const [{ data: me }, { data: gs }, { data: ms }, { data: ps }] = await Promise.all([
-      supabase.from("member").select("id").eq("business_id", ctx.business_id).eq("person_id", ctx.person_id).limit(1),
-      supabase.from("role_grant").select("member_id,scope_record_type_id,scope_unit_id").eq("business_id", ctx.business_id).eq("permission", "approve").is("revoked_at", null),
-      supabase.from("member").select("id,person_id").eq("business_id", ctx.business_id),
-      supabase.from("person").select("id,display_name"),
-    ]);
-    const nm = new Map((ms ?? []).map((m) => [m.id, (ps ?? []).find((p) => p.id === m.person_id)?.display_name ?? "?"]));
-    const mine = me?.[0]?.id; const byType = new Map<string, string[]>(); const everyone: string[] = [];
-    for (const g of gs ?? []) {
-      if (!g.scope_record_type_id && !g.scope_unit_id) everyone.push(nm.get(g.member_id) ?? "?");
-      else if (g.scope_record_type_id) byType.set(g.scope_record_type_id, [...(byType.get(g.scope_record_type_id) ?? []), nm.get(g.member_id) ?? "?"]);
-    }
-    setRights({ all: (gs ?? []).some((g) => g.member_id === mine && !g.scope_record_type_id && !g.scope_unit_id),
-      types: new Set((gs ?? []).filter((g) => g.member_id === mine && g.scope_record_type_id).map((g) => g.scope_record_type_id as string)), byType, everyone });
-    const { data: ds } = await supabase.from("draft").select("*").eq("business_id", ctx.business_id).eq("status", "proposed").order("created_at", { ascending: false });
-    const out = [];
-    for (const d of ds ?? []) {
-      const [{ data: rt }, { data: s }] = await Promise.all([
-        supabase.from("record_type").select("label, name").eq("id", d.record_type_id).single(),
-        supabase.from("draft_source").select("message_id").eq("draft_id", d.id).limit(1),
-      ]);
-      let src = "chat", ev = "", photo: string | undefined;
-      if (d.model === "manual") { src = "Saisie manuelle"; ev = "Information saisie à la main : aucune photo ni message à comparer."; }
-      if (s?.length) {
-        const { data: m } = await supabase.from("message").select("text, kind, attachment, sender_label, sent_at").eq("id", s[0].message_id).single();
-        if (m) { src = `${m.sender_label} · ${new Date(m.sent_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}`; ev = m.kind === "deleted" ? "Message supprimé depuis : vérifiez avant d'approuver." : m.kind === "image" ? (m.text || "Photo envoyée dans le chat") : m.text; if (m.kind === "image") photo = m.attachment ?? undefined; }
-      }
-      out.push({ ...d, rt: rt?.label, kind: rt?.name, src, ev, photo });
-    }
-    setDrafts(out); setLoaded(true);
-  }, [ctx.business_id]);
-  useEffect(() => {
-    load();
-    // New proposals appear as soon as the AI has read a message.
-    const sub = supabase.channel("drafts-" + ctx.business_id)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "draft", filter: `business_id=eq.${ctx.business_id}` }, () => load())
-      .subscribe();
-    return () => { supabase.removeChannel(sub); };
-  }, [load, ctx.business_id]);
-  return (<div className="body">
-    <button className="primary big" onClick={() => setAdding(true)}>+ Ajouter une information</button>
-    {adding && <AddSheet ctx={ctx} onClose={() => setAdding(false)} onDone={load} />}
-    <ConflictDrafts />
-    {loaded && drafts.length === 0 && <div className="card"><span className="pill ok">Tout est à jour</span><p className="muted">Aucun rapport à approuver.</p></div>}
-    {drafts.map((d) => <ReviewCard key={d.id} d={d} canApprove={rights.all || rights.types.has(d.record_type_id)} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(d.record_type_id) ?? [])])]} title={d.rt ?? "Rapport"} kind={d.kind} source={d.src ?? ""} evidence={d.ev ?? ""} photo={d.photo} onDone={load} />)}
-  </div>);
 }
 
 function Settings({ ctx }: { ctx: Ctx }) {
@@ -318,6 +285,7 @@ function Settings({ ctx }: { ctx: Ctx }) {
           </div>))}
       </div>
       <Approvers businessId={ctx.business_id} />
+      <MoneyViewers businessId={ctx.business_id} />
       <Compliance businessId={ctx.business_id} />
       <div className="card"><h3>Inviter quelqu'un</h3>
         <p><input placeholder="Nom de la personne" value={name} onChange={(e) => setName(e.target.value)} /></p>

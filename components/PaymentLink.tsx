@@ -63,14 +63,14 @@ export default function PaymentLink({ businessId, paymentId, customer, onDone }:
       {orders === null && <p className="muted">Chargement…</p>}
       {orders?.map((o) => (
         <label key={o.id} className="fact" style={{ cursor: "pointer", alignItems: "flex-start", gap: 8 }}>
-          <input type="radio" name="o" checked={pick === o.id} onChange={() => setPick(o.id)} style={{ marginTop: 4 }} />
+          <input type="radio" name="o" checked={pick === o.id} onChange={() => setPick(o.id)} style={{ marginTop: 2, width: 24, minHeight: 24, flex: "none" }} />
           <span style={{ flex: 1 }}>
             <b>{o.kind === "oeufs" ? "Chargement" : "Poulets"} · {o.customer}</b>{same(o.customer, customer) && <span className="muted"> · même client</span>}
             <div className="muted">{o.when.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" })} · {text(o.lines)}</div>
           </span>
         </label>))}
       <label className="fact" style={{ cursor: "pointer", alignItems: "flex-start", gap: 8 }}>
-        <input type="radio" name="o" checked={pick === "alone"} onChange={() => setPick("alone")} style={{ marginTop: 4 }} />
+        <input type="radio" name="o" checked={pick === "alone"} onChange={() => setPick("alone")} style={{ marginTop: 2, width: 24, minHeight: 24, flex: "none" }} />
         <span style={{ flex: 1 }}><b>Paiement seul</b><div className="muted">Pas de commande : indiquez ce qui a été acheté.</div></span>
       </label>
       {pick === "alone" && lines.map((l, i) => (

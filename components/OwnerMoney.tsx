@@ -7,7 +7,8 @@ import type { Ctx } from "./Chats";
 
 type Kind = "cash" | "mobile" | "bank" | "other";
 type Site = { unit_id: string | null; name: string; accounts: string[]; total: number; delta7: number } & Record<Kind, number>;
-type Spend = { id: string; date: string; kind: string; category: string | null; party: string | null; note: string | null; amount: number; account: string; site: string | null };
+export type Spend = { id: string; date: string; kind: string; category: string | null; party: string | null; note: string | null; amount: number; account: string; site: string | null };
+export type MoneyData = Data;
 type Data = { as_of: string; accounts: number; unsited: number; total: number; delta7: number; kinds: Record<Kind, number>; sites: Site[]; series: { d: string; v: number }[]; spend_7d: number; spending: Spend[] };
 
 // Account types on the dark green block (checked for colour-blind separation and contrast on #0B3D2E).
@@ -20,11 +21,11 @@ const LEAF = "#45AD7D", MINT = "#BFD9CB", DOWN = "#F2A594";
 const NN = " ";
 export const grp = (n: number) => Math.round(Math.abs(n)).toLocaleString("fr-FR").replace(/\s/g, NN);
 export const signed = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "") + grp(n);
-const mill = (n: number) => Math.abs(n) < 1e6 ? grp(n) : (n / 1e6).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + NN + "M";
-const asDate = (iso: string) => new Date(iso.slice(0, 10) + "T12:00:00");
+export const mill = (n: number) => (n < 0 ? "\u2212" : "") + (Math.abs(n) < 1e6 ? grp(n) : (Math.abs(n) / 1e6).toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 }).replace(/\s/g, NN) + NN + "M");
+export const asDate = (iso: string) => new Date(iso.slice(0, 10) + "T12:00:00");
 export const dayShort = (iso: string) => { const d = asDate(iso); return (d.getDate() === 1 ? "1er" : String(d.getDate())) + " " + d.toLocaleDateString("fr-FR", { month: "short" }); };
 
-function useWidth<T extends HTMLElement>() {
+export function useWidth<T extends HTMLElement>() {
   const ref = useRef<T>(null); const [w, setW] = useState(0);
   useEffect(() => {
     const el = ref.current; if (!el) return;
@@ -96,7 +97,7 @@ function Split({ s, h = 8 }: { s: Site; h?: number }) {
   </>;
 }
 
-function Slab({ d, onOpenMoney }: { d: Data; onOpenMoney: () => void }) {
+export function Slab({ d, onOpenMoney }: { d: Data; onOpenMoney: () => void }) {
   const [ref, W] = useWidth<HTMLElement>();
   const wide = W >= 640;
   const kinds = KINDS.filter((k) => d.kinds[k.k] !== 0);
@@ -149,7 +150,7 @@ function Slab({ d, onOpenMoney }: { d: Data; onOpenMoney: () => void }) {
     </section>);
 }
 
-function spendLabel(s: Spend) {
+export function spendLabel(s: Spend) {
   return rawLabel(s).replace(/ (\S{1,2})$/, "\u00A0$1");
 }
 function rawLabel(s: Spend) {

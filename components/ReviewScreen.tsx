@@ -1,0 +1,302 @@
+"use client";
+// One report to approve (P-039): what was sent first, then only the doubtful figures as questions, then the main totals.
+// The whole sheet is one tap away. "Tout est bon" waits until every doubt is settled; a refusal says why.
+import { useEffect, useMemo, useState } from "react";
+import { mediaUrl } from "@/lib/media";
+import { supabase, type Draft } from "@/lib/supabase";
+import { SHEET_TYPES, findPrevious, sheetChecks, num as int } from "@/lib/sheetChecks";
+import { findDoubts, getCell, setCell as put, where, type Doubts } from "@/lib/doubts";
+import PaymentLink from "./PaymentLink";
+import Icon from "./Icon";
+import CustomerPick, { CUSTOMER_KEYS, loadCustomers, knows } from "./CustomerPick";
+
+type Row = Record<string, unknown>;
+type Fields = Record<string, unknown>;
+export type Report = Draft & { rt?: string; kind?: string; sender?: string; when?: string; ev?: string; photo?: string };
+
+const LABELS: Record<string, string> = {
+  date: "Date", sorties_trays: "Sorties (alvéoles)", total_eggs_written: "Total œufs écrit",
+  customer: "Client", vehicle: "Véhicule",
+  size: "Taille", opening: "Début", production: "Prod.", sorties: "Sorties",
+  closing_book: "Fin livre", closing_physical: "Fin réel", gap: "Écart",
+  room: "Salle", eggs_8h: "8h", eggs_10h: "10h", eggs_12h: "12h", eggs_15h: "15h", eggs_total: "Total",
+  quantity: "Qté", item: "Article", requested_by: "Demandé par", kind: "Type", payment: "Paiement", due: "Échéance",
+  site: "Site", summary: "Résumé", mortality: "Poules mortes", present: "Présents", absent: "Absents", name: "Nom", status: "Statut", destination: "Destination", amount_fcfa: "Montant (FCFA)", method: "Moyen",
+  // Full farm sheets (P-036)
+  bande: "Bande", eggs: "Œufs", trays: "Alvéoles (écrit)", feed: "Aliment",
+  dead_am: "Morts matin", dead_pm: "Morts soir", dead: "Morts", sold: "Vendus", closing: "Fin",
+  feed_am_kg: "Aliment matin (kg)", feed_pm_kg: "Aliment soir (kg)", feed_d1_kg: "D1 (kg)", feed_d2_kg: "D2 (kg)", feed_fin_kg: "Finition (kg)",
+  transfer_in: "Arrivés", transfer_out: "Partis", transfer_note: "Transfert", treatment: "Traitement",
+  received: "Reçus", used: "Utilisés", moved: "Transférés",
+  dead_total: "Morts (total)", dead_am_total: "Morts matin (total)", dead_pm_total: "Morts soir (total)", sold_total: "Vendus (total)",
+  opening_total: "Oiseaux au début (total)", closing_total: "Oiseaux à la fin (total)",
+  feed_am_total_kg: "Aliment matin (kg, total)", feed_pm_total_kg: "Aliment soir (kg, total)",
+  feed_d1_total_kg: "D1 (kg, total)", feed_d2_total_kg: "D2 (kg, total)", feed_fin_total_kg: "Finition (kg, total)",
+  production_trays: "Production notée (alvéoles)", stock_trays: "Stock physique noté (alvéoles)",
+};
+const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)" };
+const TEXT_COLS = new Set(["size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status"]);
+const ORDER = ["size", "room", "bande", "feed", "customer", "vehicle", "item", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
+  "feed_am_kg", "feed_pm_kg", "feed_d1_kg", "feed_d2_kg", "feed_fin_kg", "eggs_8h", "eggs_10h", "eggs_12h", "eggs_15h", "eggs_total", "eggs", "trays",
+  "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment"];
+const label = (k: string) => LABELS[k] ?? k;
+const num = (v: unknown) => (typeof v === "number" ? v : v === "" || v == null ? null : Number(v));
+const filled = (v: unknown) => v != null && v !== "";
+
+const n0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
+const show = (v: unknown) => (typeof v === "number" ? n0(v) : String(v ?? "—"));
+const first = (s?: string) => (s ?? "").trim().split(" ")[0];
+// "17/11/2026" → "17 novembre"
+const dayName = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim());
+  return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : ""; };
+
+function Photo({ path }: { path: string }) {
+  const [url, setUrl] = useState<string | null>(null); const [failed, setFailed] = useState(false);
+  const [big, setBig] = useState(false); const [close, setClose] = useState(false);
+  useEffect(() => { let on = true; mediaUrl(path).then((u) => { if (on) { if (u) setUrl(u); else setFailed(true); } }).catch(() => on && setFailed(true)); return () => { on = false; }; }, [path]);
+  if (failed) return <div className="rv-say muted">La photo ne se charge pas. Vérifiez le réseau puis rouvrez cette fiche.</div>;
+  return (<div className="rv-photo">
+    {url ? <button className="rv-crop" onClick={() => setBig(true)} aria-label="Agrandir la photo">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src={url} alt="Document envoyé" onError={() => setFailed(true)} /></button> : <div className="rv-crop" />}
+    <button className="rv-zoom" disabled={!url} onClick={() => setBig(true)}><Icon name="search" size={20} />Voir toute la photo</button>
+    {big && url && <div className="rv-full" role="dialog" aria-label="Photo du document">
+      <div className="rv-full-b"><button onClick={() => setClose(!close)}>{close ? "Toute la page" : "Voir de plus près"}</button><button onClick={() => { setBig(false); setClose(false); }}>Fermer</button></div>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <div className="rv-full-i"><img src={url} alt="Document" style={{ width: close ? "230%" : "100%" }} /></div></div>}
+  </div>);
+}
+
+function Table({ rows, editing, bad, field, onCell }: {
+  rows: Row[]; editing: boolean; bad: Set<string>; field: string; onCell: (i: number, k: string, v: string, text: boolean) => void;
+}) {
+  // Columns that are empty on every line are hidden, except while correcting.
+  const cols = useMemo(() => [...new Set(rows.flatMap((r) => Object.keys(r)))]
+    .filter((c) => editing || rows.some((r) => filled(r[c])))
+    .sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99)), [rows, editing]);
+  return (
+    <div style={{ overflowX: "auto", margin: "6px -8px 0" }}>
+      <table style={{ borderCollapse: "collapse", width: "100%", fontSize: 15 }}>
+        <thead><tr>{cols.map((c) => (
+          <th key={c} style={{ textAlign: TEXT_COLS.has(c) ? "left" : "right", padding: "6px 4px", color: "var(--muted)", fontWeight: 600, fontSize: 13, lineHeight: 1.2, verticalAlign: "bottom" }}>{label(c)}</th>))}</tr></thead>
+        <tbody>{rows.map((r, i) => (
+          <tr key={i} style={{ borderTop: "1px solid var(--line)" }}>{cols.map((c) => {
+            const isBad = bad.has(`${field}:${i}.${c}`);
+            const textual = TEXT_COLS.has(c) || typeof r[c] === "string";
+            return (
+              <td key={c} style={{ padding: "6px 4px", textAlign: textual ? "left" : "right", background: isBad ? "var(--warn-bg)" : undefined, fontWeight: c === "size" || c === "room" || c === "bande" || c === "feed" ? 700 : 500, whiteSpace: "nowrap" }}>
+                {editing
+                  ? <input inputMode={textual ? "text" : "numeric"} value={String(r[c] ?? "")} onChange={(e) => onCell(i, c, e.target.value, textual)}
+                      style={{ width: textual ? 84 : 54, minHeight: 40, padding: "4px 4px", fontSize: 14, textAlign: textual ? "left" : "right", borderColor: isBad ? "var(--pending)" : undefined }} />
+                  : String(r[c] ?? "—")}
+              </td>);
+          })}</tr>))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// The figures worth a look before saying yes, by kind of sheet.
+function mainFacts(kind: string, f: Fields): [string, string][] {
+  const rows = (k: string) => (Array.isArray(f[k]) ? (f[k] as Row[]) : []);
+  const sum = (k: string, get: (r: Row) => number | null) => { const v = rows(k).map(get).filter((x): x is number => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
+  const dead = int(f.dead_total) ?? sum("rooms", (r) => int(r.dead) ?? (int(r.dead_am) == null && int(r.dead_pm) == null ? null : (int(r.dead_am) ?? 0) + (int(r.dead_pm) ?? 0)));
+  const out: [string, number | null, string?][] = kind === "broiler_report"
+    ? [["Oiseaux à la fin", int(f.closing_total) ?? sum("rooms", (r) => int(r.closing))], ["Morts", dead], ["Vendus", int(f.sold_total) ?? sum("rooms", (r) => int(r.sold))]]
+    : [["Œufs ramassés", int(f.total_eggs_written) ?? sum("rooms", (r) => int(r.eggs_total))], ["Alvéoles sorties", int(f.sorties_trays)], ["Morts", dead],
+       ["Écart de stock", sum("stock", (r) => int(r.gap)), "œufs"]];
+  return out.filter((x) => x[1] != null).map(([l, v, u]) => [l, `${l.startsWith("Écart") && v! > 0 ? "+" : ""}${n0(v!).replace("-", "\u2212")}${u ? " " + u : ""}`]);
+}
+
+const WITH_PHOTO = ["Photo floue", "Il manque un chiffre", "Ce n’est pas la bonne fiche"];
+const NO_PHOTO = ["Il manque un chiffre", "Un chiffre est faux", "Déjà envoyé"];
+const OTHER = "Autre raison";
+
+export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onReviewed, onSaved, canApprove = true, approvers = [] }: {
+  d: Report; pos: number; total: number; left: number; onBack: () => void; onNext: () => void; onReviewed: () => void; onSaved: () => void; canApprove?: boolean; approvers?: string[];
+}) {
+  const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
+  const [f, setF] = useState<Fields>(() => structuredClone(d.fields));
+  const [editing, setEditing] = useState(false); const [all, setAll] = useState(false);
+  const [settled, setSettled] = useState<Set<string>>(new Set()); const [typing, setTyping] = useState<Record<string, string>>({});
+  const [okSums, setOkSums] = useState(""); const [okAsks, setOkAsks] = useState(false);
+  const [refusing, setRefusing] = useState(false); const [reason, setReason] = useState(""); const [why, setWhy] = useState("");
+  const [paid, setPaid] = useState<string | null>(null); // id of the approved payment record, to link it next
+  const [done, setDone] = useState<"approved" | "refused" | null>(null); const [later, setLater] = useState(false);
+  const [ask, setAsk] = useState<{ key: string; name: string } | null>(null);
+  const changed = JSON.stringify(f) !== JSON.stringify(d.fields);
+  const kind = d.kind ?? ""; const isSheet = SHEET_TYPES.includes(kind);
+  const who = first(d.sender);
+
+  // Yesterday's approved sheet of the same site, for the sums that run from one day to the next (P-036).
+  const [prev, setPrev] = useState<Fields | null | undefined>(isSheet ? undefined : null);
+  const day = String(f.date ?? ""), site = String(f.site ?? "");
+  useEffect(() => {
+    if (!isSheet) return;
+    let on = true;
+    supabase.from("current_record").select("fields").eq("business_id", d.business_id).eq("record_type_id", d.record_type_id)
+      .order("occurred_at", { ascending: false }).limit(40)
+      .then(({ data }) => { if (on) setPrev(findPrevious({ date: day, site }, (data ?? []).map((x) => x.fields as Fields))); });
+    return () => { on = false; };
+  }, [isSheet, d.business_id, d.record_type_id, day, site]);
+
+  // The questions come from the sheet as it was read, so they stay in place while someone answers.
+  // Worked out after the first paint: on a cheap phone a long sheet can take a second.
+  const [doubts, setDoubts] = useState<Doubts | null>(null);
+  useEffect(() => {
+    if (prev === undefined) return;
+    const t = setTimeout(() => setDoubts(findDoubts(isSheet ? kind : undefined, d.fields, prev, d.questions ?? [])), 30);
+    return () => clearTimeout(t);
+  }, [d, isSheet, kind, prev]);
+  const questions = useMemo(() => doubts?.questions ?? [], [doubts]);
+  const asks = doubts?.asks ?? [];
+  const checks = useMemo(() => (isSheet ? sheetChecks(kind, f, prev ?? null) : []), [isSheet, kind, f, prev]);
+  const bad = useMemo(() => new Set(checks.flatMap((p) => p.cells)), [checks]);
+  // Sums that fail for another reason than a question on the screen.
+  const sums = useMemo(() => {
+    if (!isSheet || !doubts) return [];
+    const asked = new Set(questions.map((q) => q.cell));
+    const g = questions.reduce((x, q) => (settled.has(q.cell) || q.other == null ? x : put(x, q.cell, q.other)), f);
+    return sheetChecks(kind, g, prev ?? null).filter((p) => !p.cells.some((c) => asked.has(c))).map((p) => p.text);
+  }, [isSheet, kind, f, prev, doubts, questions, settled]);
+  const sumsOpen = sums.length > 0 && okSums !== sums.join("|");
+  const open = questions.filter((q) => !settled.has(q.cell)).length + (sumsOpen ? 1 : 0) + (asks.length && !okAsks ? 1 : 0);
+  const ready = !!doubts && open === 0;
+
+  function answer(cell: string, v: number) { setF((x) => put(x, cell, v)); setSettled((s) => new Set(s).add(cell)); }
+  function setScalar(k: string, v: string) { setF((x) => ({ ...x, [k]: typeof d.fields[k] === "number" ? num(v.replace(/[\s\u202f\u00a0]/g, "")) : v })); setSettled((s) => new Set(s).add(k)); }
+  function editCell(key: string, i: number, k: string, v: string, text: boolean) {
+    const id = `${key}:${i}.${k}`;
+    setF((x) => put(x, id, text ? (v === "" ? null : v) : v === "" ? null : Number(v.replace(/[^\d-]/g, "")))); setSettled((s) => new Set(s).add(id));
+  }
+
+  async function approve() {
+    // A customer name the list does not know: ask before approving (P-031).
+    for (const k of CUSTOMER_KEYS) {
+      const v = typeof f[k] === "string" ? (f[k] as string).trim() : "";
+      if (v && !knows(await loadCustomers(d.business_id), v)) return setAsk({ key: k, name: v });
+    }
+    return send(f);
+  }
+  const finish = (r: "approved" | "refused") => { setLater(typeof navigator !== "undefined" && navigator.onLine === false); setDone(r); onReviewed(); };
+  async function send(ff: Fields) {
+    const ch = JSON.stringify(ff) !== JSON.stringify(d.fields);
+    setBusy(true); setErr("");
+    const { data, error } = await supabase.rpc("approve_draft", { p_draft: d.id, p_fields: ch ? ff : null });
+    setBusy(false);
+    if (error) setErr(/^Déjà/.test(error.message) ? error.message : "Impossible de valider. Vérifiez vos droits ou le réseau, puis réessayez.");
+    else if ("amount_fcfa" in ff && data) { setPaid(String(data)); onReviewed(); } // a payment: offer to link it to an order
+    else finish("approved");
+  }
+  async function saveEdit() {
+    setBusy(true); setErr("");
+    const { error } = await supabase.rpc("edit_draft", { p_draft: d.id, p_fields: f });
+    setBusy(false); if (error) setErr("Impossible d'enregistrer la correction."); else { onSaved(); onBack(); }
+  }
+  async function refuse() {
+    const note = reason === OTHER ? why.trim() : reason; if (!note) return;
+    setBusy(true); setErr("");
+    const { error } = await supabase.rpc("reject_draft", { p_draft: d.id, p_note: note });
+    setBusy(false); setRefusing(false);
+    if (error) setErr(/^Déjà/.test(error.message) ? error.message : "Impossible de refuser. Réessayez."); else finish("refused");
+  }
+
+  const title = d.rt ?? "Rapport"; const date = dayName(f.date);
+  if (paid) return <div className="body"><PaymentLink businessId={d.business_id} paymentId={paid} customer={String(f.customer ?? "")} onDone={() => { setPaid(null); finish("approved"); }} /></div>;
+  if (done) return (<>
+    <div className="body rv-done"><span className={"rv-mark" + (done === "refused" ? " no" : "")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
+      <h1>{done === "approved" ? "C’est validé" : who ? `Renvoyé à ${who}` : "C’est refusé"}</h1>
+      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? "Les chiffres sont à jour." : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
+    <div className="rv-foot rv-col">
+      {left > 0 && <button className="primary rv-main" onClick={onNext}>{left > 1 ? `Suivant (${left} restent)` : "Suivant (1 reste)"}</button>}
+      <button className={left > 0 ? "rv-link" : "primary rv-main"} onClick={onBack}>Retour à la liste</button></div></>);
+
+  const scalars = Object.entries(f).filter(([, v]) => !Array.isArray(v) && (editing || filled(v)));
+  const tables = Object.entries(f).filter(([, v]) => Array.isArray(v) && (v as unknown[]).every((x) => typeof x === "object")) as [string, Row[]][];
+  const amount = !isSheet && !editing ? int(f.amount_fcfa) : null;
+  const detail = <>
+    {scalars.filter(([k]) => !(amount != null && k === "amount_fcfa")).map(([k, v]) => (
+      <div className="fact rv-fact" key={k} style={bad.has(k) ? { background: "var(--warn-bg)" } : undefined}>
+        <span className="muted">{label(k)}</span>
+        {editing ? <input aria-label={label(k)} inputMode={typeof d.fields[k] === "number" ? "numeric" : "text"} value={String(v ?? "")} onChange={(e) => setScalar(k, e.target.value)} style={{ width: 170, textAlign: "right" }} />
+          : <b>{show(v)}</b>}
+      </div>))}
+    {tables.filter(([, rows]) => rows.length > 0).map(([k, rows]) => (
+      <div key={k} style={{ marginTop: 14 }}><b>{TABLE_TITLES[k] ?? label(k)}</b>
+        <Table rows={rows} editing={editing} bad={bad} field={k} onCell={(i, c, v, text) => editCell(k, i, c, v, text)} /></div>))}
+  </>;
+  const reasons = [...(d.photo ? WITH_PHOTO : NO_PHOTO), OTHER];
+
+  return (<>
+    <div className="rv-head"><button className="rv-back" aria-label="Retour à la liste" onClick={onBack}><Icon name="back" size={26} /></button>
+      <div className="rv-t"><h1>{title}</h1><div>{[date, who && `${date ? "envoyé" : "Envoyé"} par ${who}`, !date && d.when].filter(Boolean).join(", ")}</div></div>
+      <span className="rv-pos">{pos} sur {total}</span></div>
+
+    <div className="body rv">
+      <div className="rv-src">
+        {d.photo ? <Photo path={d.photo} /> : null}
+        {d.ev ? <div className="rv-say">{d.ev}</div> : null}
+      </div>
+      <div className="rv-work">
+        {!doubts && <p className="muted" role="status">Vérification des calculs…</p>}
+        {questions.map((q) => {
+          const w = where(d.fields, q.cell, label); const v = int(getCell(f, q.cell)); const ok = settled.has(q.cell);
+          const choices = [q.read, q.other].filter((x): x is number => x != null).sort((a, b) => a - b);
+          const mine = checks.filter((p) => p.cells.includes(q.cell)); const other = q.cell in typing;
+          return <section key={q.cell} className="rv-q" aria-label={w.name}>
+            <h2>{w.name} : quel est le bon chiffre ?</h2>
+            {w.look && <p>{w.look}</p>}
+            <div className="rv-two">{choices.map((c) => <button key={c} aria-pressed={ok && v === c && !other} className={ok && v === c && !other ? "on" : ""}
+              onClick={() => { setTyping((t) => { const x = { ...t }; delete x[q.cell]; return x; }); answer(q.cell, c); }}>{n0(c)}</button>)}</div>
+            {other ? <label className="rv-type">Chiffre lu {d.photo ? "sur la photo" : "dans le message"}
+                <input autoFocus inputMode="numeric" value={typing[q.cell]} onChange={(e) => { const s = e.target.value.replace(/[^\d]/g, ""); setTyping({ ...typing, [q.cell]: s });
+                  if (s) answer(q.cell, Number(s)); else setSettled((x) => { const y = new Set(x); y.delete(q.cell); return y; }); }} /></label>
+              : <button className="rv-link" onClick={() => { setTyping({ ...typing, [q.cell]: "" }); setSettled((x) => { const y = new Set(x); y.delete(q.cell); return y; }); }}>Écrire un autre chiffre</button>}
+            {ok && isSheet && <p role="status" className={mine.length ? "rv-no" : "rv-yes"}>{mine.length ? `${mine[0].text} Regardez encore la photo.` : "Le calcul de la fiche tombe juste."}</p>}
+          </section>; })}
+
+        {sums.length > 0 && <section className="rv-q">
+          <h2>{sums.length > 1 ? `${sums.length} calculs ne tombent pas juste` : "Un calcul ne tombe pas juste"}</h2>
+          <ul>{sums.map((t) => <li key={t}>{t}</li>)}</ul>
+          <p>{d.photo ? "Comparez avec la photo." : "Vérifiez ces chiffres."} Si c’est bien écrit comme ça, vous pouvez garder la fiche.</p>
+          <div className="rv-two"><button className={sumsOpen ? "" : "on"} aria-pressed={!sumsOpen} onClick={() => setOkSums(sumsOpen ? sums.join("|") : "")}>C’est bien écrit</button>
+            <button onClick={() => { setEditing(true); setAll(true); setTimeout(() => document.getElementById("rv-all")?.scrollIntoView({ block: "start" }), 50); }}>Corriger</button></div></section>}
+
+        {asks.length > 0 && <section className="rv-q"><h2>À vérifier</h2><ul>{asks.map((t) => <li key={t}>{t}</li>)}</ul>
+          <div className="rv-two one"><button className={okAsks ? "on" : ""} aria-pressed={okAsks} onClick={() => setOkAsks(!okAsks)}>J’ai vérifié</button></div></section>}
+
+        <section className="rv-card" id="rv-all">
+          {amount != null && <div className="rv-amount">{n0(amount)} <span>FCFA</span></div>}
+          {isSheet && !editing && mainFacts(kind, f).map(([l, v]) => <div key={l} className="fact rv-fact"><span className="muted">{l}</span><b className="nb">{v}</b></div>)}
+          {isSheet && !editing && <button className="rv-link left" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Cacher le détail" : "Voir toute la fiche"}</button>}
+          {(!isSheet || all || editing) && detail}
+          {editing ? <button className="rv-link left" onClick={() => { setEditing(false); if (!isSheet) return; setAll(false); }}>Terminer la correction</button>
+            : <button className="rv-link left" onClick={() => { setEditing(true); setAll(true); }}>Corriger un chiffre</button>}
+          {changed && canApprove && <button className="rv-link left" disabled={busy} onClick={saveEdit}>Enregistrer sans valider</button>}
+        </section>
+        {d.edited_at && <p className="muted">Déjà corrigé le {new Date(d.edited_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</p>}
+        {d.confidence != null && d.confidence < 0.7 && <p className="muted">La lecture était difficile : comparez bien tous les chiffres.</p>}
+      </div>
+    </div>
+
+    <div className="rv-foot">
+      {err && <p className="rv-no" role="alert">{err}</p>}
+      {ask ? <CustomerPick business={d.business_id} name={ask.name} onCancel={() => setAsk(null)} onPick={(nm) => { const ff = { ...f, [ask.key]: nm }; setF(ff); setAsk(null); send(ff); }} />
+        : canApprove ? <>
+          {!ready && doubts && <p className="muted">{open > 1 ? `${open} points à confirmer avant de valider` : "1 point à confirmer avant de valider"}</p>}
+          <div className="rv-btns"><button disabled={busy} onClick={() => setRefusing(true)}>Refuser</button>
+            <button className="primary rv-main" disabled={busy || !ready} onClick={approve}><Icon name="check" size={26} />Tout est bon</button></div></>
+        : <><p className="muted">Vous ne pouvez pas valider ce rapport.{approvers.length > 0 ? ` Peuvent le faire : ${approvers.join(", ")}.` : ""}</p>
+          {changed && <button className="primary rv-main" disabled={busy} onClick={saveEdit}>Enregistrer ma correction</button>}</>}
+    </div>
+
+    {refusing && <div className="rv-shade" onClick={(e) => { if (e.target === e.currentTarget) setRefusing(false); }}>
+      <section className="rv-sheet" role="dialog" aria-label="Refuser"><h2>Pourquoi refuser ?</h2>
+        <p>{who ? `${who} verra la raison${d.photo ? " et pourra refaire la photo" : ""}.` : "La raison reste avec le rapport."}</p>
+        {reasons.map((r) => <button key={r} aria-pressed={reason === r} className={"rv-reason" + (reason === r ? " on" : "")} onClick={() => setReason(r)}>{r}</button>)}
+        {reason === OTHER && <input autoFocus aria-label="Votre raison" placeholder="Écrivez la raison en quelques mots" value={why} onChange={(e) => setWhy(e.target.value)} />}
+        <div className="rv-btns"><button onClick={() => setRefusing(false)}>Annuler</button>
+          <button className="primary rv-main" disabled={busy || !reason || (reason === OTHER && !why.trim())} onClick={refuse}>{who ? `Envoyer à ${who}` : "Refuser"}</button></div></section></div>}
+  </>);
+}

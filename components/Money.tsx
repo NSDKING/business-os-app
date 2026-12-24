@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
-import { useCanMaintain } from "./useCan";
+import { useCanMoney } from "./useCan";
 
 type Acc = { id: string; name: string; kind: string; balance: number };
 type Summary = { accounts: Acc[]; income: number; expenses: { category: string; amount: number }[] };
@@ -18,7 +18,7 @@ const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart
 const sel: React.CSSProperties = { width: "100%", minHeight: 46, borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", padding: "0 10px" };
 
 export default function Money({ ctx }: { ctx: Ctx }) {
-  const can = useCanMaintain(ctx);
+  const can = useCanMoney(ctx);
   const [month, setMonth] = useState<0 | 1>(0);
   const [sum, setSum] = useState<Summary | null>(null);
   const [invs, setInvs] = useState<Inv[]>([]); const [recs, setRecs] = useState<PayRec[]>([]); const [owes, setOwes] = useState<Owe[]>([]); const [entries, setEntries] = useState<Entry[]>([]);
