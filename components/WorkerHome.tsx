@@ -19,14 +19,17 @@ const STATE: Record<Sent["state"], { t: string; c: string }> = {
 };
 const tile: React.CSSProperties = { display: "flex", alignItems: "center", gap: 16, width: "100%", minHeight: 88, padding: "14px 18px", margin: "0 0 12px", borderRadius: 18, fontSize: 20, fontWeight: 600, textAlign: "left", cursor: "pointer", border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" };
 
-export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ctx: Ctx; online: boolean; onMessages: () => void; onSettings: () => void }) {
+// The employee view of the demo is shown as Paul, with what he sent, so it is not empty (P-040).
+const SAMPLE = "Paul";
+
+export default function WorkerHome({ ctx, online, onMessages, onSettings, sample = false }: { ctx: Ctx; sample?: boolean; online: boolean; onMessages: () => void; onSettings: () => void }) {
   const [groups, setGroups] = useState<Group[]>([]); const [to, setTo] = useState("");
   const [done, setDone] = useState(""); const [err, setErr] = useState("");
   const [rec, setRec] = useState<number | null>(null); const r = useRef<Recording | null>(null); const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const [sent, setSent] = useState<Sent[]>([]); const [unread, setUnread] = useState(0);
 
   const loadSent = useCallback(async () => {
-    const { data: ms } = await supabase.from("message").select("id,kind,sent_at").eq("business_id", ctx.business_id).eq("person_id", ctx.person_id).in("kind", ["image", "audio"]).order("sent_at", { ascending: false }).limit(8);
+    const { data: ms } = await supabase.from("message").select("id,kind,sent_at").eq("business_id", ctx.business_id).or(sample ? `person_id.eq.${ctx.person_id},sender_label.eq.${SAMPLE}` : `person_id.eq.${ctx.person_id}`).in("kind", ["image", "audio"]).order("sent_at", { ascending: false }).limit(8);
     const ids = (ms ?? []).map((m) => m.id);
     const { data: src } = ids.length ? await supabase.from("draft_source").select("draft_id,message_id").in("message_id", ids) : { data: [] };
     const dids = (src ?? []).map((s) => s.draft_id);
@@ -42,7 +45,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ct
       return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at };
     });
     setSent([...local, ...out.filter((o) => !local.some((l) => l.id === o.id))]);
-  }, [ctx.business_id, ctx.person_id]);
+  }, [ctx.business_id, ctx.person_id, sample]);
 
   useEffect(() => {
     supabase.rpc("chat_list", { p_business: ctx.business_id }).then(({ data }) => {
@@ -79,7 +82,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ct
   const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
 
   return (<div className="body" style={{ paddingTop: 16 }}>
-    <h2 style={{ margin: "0 0 4px" }}>Bonjour {ctx.name.split(" ")[0]}</h2>
+    <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : ctx.name.split(" ")[0]}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}

@@ -48,7 +48,7 @@ export default function Home() {
   const [full, setFull] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [searching, setSearching] = useState(false); const [jump, setJump] = useState<Jump | null>(null); const [jumpN, setJumpN] = useState(0);
-  const [worker, setWorker] = useState<boolean | null>(null); const [home, setHome] = useState(true); const [money, setMoney] = useState(false);
+  const [worker, setWorker] = useState<boolean | null>(null); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -71,6 +71,7 @@ export default function Home() {
         setMoney(!!mg?.some((x) => MONEY.includes(x.permission)));
         let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
         setWorker(preview || !mg?.length);
+        setSample(preview && /d[ée]mo/i.test(names.get(m.business_id) ?? ""));
       } else setWorker(true);
     })();
   }, []);
@@ -103,7 +104,7 @@ export default function Home() {
       {!online && <div className="offline">Pas de réseau · vos envois partiront tout seuls dès que le réseau revient{pendingN ? ` (${pendingN} en attente)` : ""}</div>}
       {online && pendingN > 0 && <div className="offline">Envoi en cours… ({pendingN})</div>}
       {home && <div style={{ padding: "8px 12px 0" }}><ConflictDrafts /></div>}
-      {home ? <WorkerHome ctx={ctx} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
+      {home ? <WorkerHome sample={sample} ctx={ctx} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
         {back}
         {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
         {tab === "settings" && <Settings ctx={ctx} />}
