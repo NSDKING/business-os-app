@@ -24,7 +24,7 @@ export default function Catalogue({ ctx }: { ctx: Ctx }) {
     ]);
     setParties((ps as Party[]) ?? []); setProducts((pr as Product[]) ?? []);
     if (me?.[0]) {
-      const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint"]).is("revoked_at", null).limit(1);
+      const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint", "money"]).is("revoked_at", null).limit(1);
       setCan(!!g?.length);
     }
   }, [ctx.business_id, ctx.person_id]);

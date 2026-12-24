@@ -26,7 +26,7 @@ export default function Discussions({ ctx }: { ctx: Ctx }) {
     setCusts(pc ?? []);
     if (bz) setCfg({ on: bz.public_chat_enabled, slug: bz.public_slug ?? "", profile: bz.public_profile ?? "" });
     if (me?.[0]) {
-      const { data: g } = await supabase.from("role_grant").select("permission").eq("member_id", me[0].id).in("permission", ["approve", "appoint"]).is("revoked_at", null);
+      const { data: g } = await supabase.from("role_grant").select("permission").eq("member_id", me[0].id).in("permission", ["approve", "appoint", "money"]).is("revoked_at", null);
       setCan(!!g?.length); setAdmin(!!g?.some((x) => x.permission === "appoint"));
     }
   }, [ctx.business_id, ctx.person_id]);

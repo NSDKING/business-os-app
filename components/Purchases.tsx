@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
-import { useCanMaintain } from "./useCan";
+import { useCanMoney } from "./useCan";
 import { invoicePdf } from "@/lib/invoicePdf";
 
 type PLine = { item_id?: string | null; label: string; qty: number; unit_price: number; unit?: string; received?: number };
@@ -16,7 +16,7 @@ const n0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
 const day = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit" });
 
 export default function Purchases({ ctx }: { ctx: Ctx }) {
-  const can = useCanMaintain(ctx);
+  const can = useCanMoney(ctx);
   const [pos, setPos] = useState<PO[]>([]); const [needs, setNeeds] = useState<Need[]>([]); const [sups, setSups] = useState<Party[]>([]); const [accs, setAccs] = useState<Acc[]>([]); const [payAcc, setPayAcc] = useState("");
   const [form, setForm] = useState<null | { source: string | null; supplier: string; name: string; lines: { label: string; qty: string; price: string }[] }>(null);
   const [recv, setRecv] = useState<Record<string, string[]>>({}); const [inv, setInv] = useState<Record<string, { no: string; amt: string }>>({});

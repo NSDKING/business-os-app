@@ -9,7 +9,7 @@ import { useCanMaintain } from "./useCan";
 type Party = { id: string; name: string; phone: string | null; stage: string | null; note: string | null; active: boolean };
 type Unpaid = { customer: string; party_id: string | null; phone: string | null; balance: number; numbers: string[]; oldest: string };
 type Due = { id: string; party_id: string; party: string; title: string; due_on: string; who: string | null };
-type File = { party: Party; invoiced: number; paid: number;
+type File = { party: Party; money?: boolean; invoiced: number; paid: number;
   invoices: { id: string; number: string | null; status: string; due: number; got: number; at: string }[];
   orders: { id: string; status: string; quote: string | null; order: string | null; total: number; at: string }[];
   payments: { amount: number; on: string; note: string | null }[];
@@ -128,11 +128,11 @@ function CustomerPage({ ctx, id, can, onBack, remind }: { ctx: Ctx; id: string; 
         <button className="primary" disabled={!phone?.trim()} onClick={() => run(supabase.rpc("update_contact", { p_id: p.id, p_phone: phone, p_stage: null }), "Numéro ajouté.")}>OK</button></div>}
     </div>
 
-    <div className="card" style={{ borderLeft: `6px solid ${left > 0 ? "var(--error)" : "var(--primary)"}` }}>
+    {f.money !== false && <div className="card" style={{ borderLeft: `6px solid ${left > 0 ? "var(--error)" : "var(--primary)"}` }}>
       {left > 0 ? <><div className="muted">Il vous doit</div><div style={{ fontSize: 28, fontWeight: 700, color: "var(--error)" }}>{n0(left)} FCFA</div>
         {wa && <button style={{ ...big, width: "100%", marginTop: 8 }} onClick={() => remind({ customer: p.name, party_id: p.id, phone: p.phone, balance: left, numbers: unpaidNums }).then(load)}><Icon name="chat" size={22} />Envoyer un rappel WhatsApp</button>}</>
         : <><div style={{ fontSize: 20, fontWeight: 700, color: "var(--primary)" }}>Rien à payer ✓</div><div className="muted" style={{ fontSize: 14 }}>Facturé {n0(f.invoiced)} · payé {n0(f.paid)} FCFA</div></>}
-    </div>
+    </div>}
 
     {can && <div className="card"><div className="muted" style={{ marginBottom: 6 }}>Où en est-on ?</div>
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>{STAGES.map(([k, t]) => <button key={k} className={(p.stage ?? "customer") === k ? "primary" : ""} style={{ minHeight: 44, padding: "0 12px" }} onClick={() => run(supabase.rpc("update_contact", { p_id: p.id, p_phone: null, p_stage: k }), "Étape mise à jour.")}>{t}</button>)}</div></div>}
@@ -154,7 +154,7 @@ function CustomerPage({ ctx, id, can, onBack, remind }: { ctx: Ctx; id: string; 
         <button className="primary" style={big} disabled={!note.trim()} onClick={() => run(supabase.rpc("add_party_note", { p_party: p.id, p_text: note, p_kind: "note", p_id: crypto.randomUUID() }), "Note ajoutée.").then(() => setNote(""))}><Icon name="edit" size={20} />Note</button>
         <button style={big} disabled={!note.trim()} onClick={() => run(supabase.rpc("add_party_note", { p_party: p.id, p_text: "Appel : " + note, p_kind: "call", p_id: crypto.randomUUID() }), "Appel noté.").then(() => setNote(""))}><Icon name="phone" size={20} />C&apos;était un appel</button></div></div>}
 
-    {can && <Merge ctx={ctx} party={p} onDone={onBack} />}
+    {can && f.money !== false && <Merge ctx={ctx} party={p} onDone={onBack} />}
 
     <div className="card"><h3 style={{ marginBottom: 6 }}>Historique</h3>
       {history.length === 0 && <p className="muted">Rien encore.</p>}

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
-import { useCanMaintain } from "./useCan";
+import { useCanMoney } from "./useCan";
 import { payslipPdf } from "@/lib/payslipPdf";
 
 type Emp = { id: string; name: string; role: string | null; monthly_salary_fcfa: number; alias: string | null };
@@ -17,7 +17,7 @@ const sel: React.CSSProperties = { width: "100%", minHeight: 46, borderRadius: 1
 const ST: Record<string, string> = { present: "Présent", absent: "Absent", leave: "Congé" };
 
 export default function Staff({ ctx }: { ctx: Ctx }) {
-  const can = useCanMaintain(ctx);
+  const can = useCanMoney(ctx);
   const [emps, setEmps] = useState<Emp[] | null>(null); const [att, setAtt] = useState<Att[]>([]); const [advs, setAdvs] = useState<Adv[]>([]);
   const [slips, setSlips] = useState<Slip[]>([]); const [accs, setAccs] = useState<Acc[]>([]); const [acct, setAcct] = useState("");
   const [date, setDate] = useState(iso(new Date())); const [monthBack, setMonthBack] = useState<0 | 1>(0);

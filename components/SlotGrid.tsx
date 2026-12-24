@@ -25,7 +25,7 @@ export default function SlotGrid({ ctx }: { ctx: Ctx }) {
       supabase.from("party").select("name").eq("business_id", ctx.business_id).eq("kind", "customer").eq("active", true).order("name"),
     ]);
     setSlots((s as Slot[]) ?? []); setBks((b as Booking[]) ?? []); setNames((ps ?? []).map((p) => p.name));
-    if (me?.[0]) { const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint"]).is("revoked_at", null).limit(1); setCan(!!g?.length); }
+    if (me?.[0]) { const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint", "money"]).is("revoked_at", null).limit(1); setCan(!!g?.length); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ctx.business_id, ctx.person_id, week]);
   useEffect(() => { load(); }, [load]);

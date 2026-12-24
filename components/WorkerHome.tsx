@@ -9,7 +9,7 @@ import Icon from "./Icon";
 import type { Ctx } from "./Chats";
 
 type Group = { channel_id: string; name: string };
-type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "check" | "ok" | "no"; note?: string | null };
+type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "check" | "ok" | "no"; note?: string | null; reviewed?: string | null };
 const STATE: Record<Sent["state"], { t: string; c: string }> = {
   waiting: { t: "Pas encore parti : il partira avec le réseau", c: "var(--pending)" },
   reading: { t: "Bien reçu", c: "var(--muted)" },
@@ -30,7 +30,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ct
     const ids = (ms ?? []).map((m) => m.id);
     const { data: src } = ids.length ? await supabase.from("draft_source").select("draft_id,message_id").in("message_id", ids) : { data: [] };
     const dids = (src ?? []).map((s) => s.draft_id);
-    const { data: ds } = dids.length ? await supabase.from("draft").select("id,status,review_note,record_type_id").in("id", dids) : { data: [] };
+    const { data: ds } = dids.length ? await supabase.from("draft").select("id,status,review_note,reviewed_at,record_type_id").in("id", dids) : { data: [] };
     const { data: rts } = await supabase.from("record_type").select("id,label").eq("business_id", ctx.business_id);
     const lab = new Map((rts ?? []).map((x) => [x.id, x.label]));
     const local: Sent[] = readQueue().filter((p) => p.kind === "image" || p.kind === "audio").map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: "waiting" }));
@@ -39,7 +39,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ct
       const base = m.kind === "image" ? "Photo" : "Message vocal";
       if (!d) return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: base, state: "reading" };
       const state: Sent["state"] = d.status === "proposed" ? "check" : d.status === "rejected" ? "no" : "ok";
-      return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note };
+      return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at };
     });
     setSent([...local, ...out.filter((o) => !local.some((l) => l.id === o.id))]);
   }, [ctx.business_id, ctx.person_id]);
@@ -75,11 +75,22 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings }: { ct
     const out = await x.stop(); if (out) await send("audio", out.dataUrl, out.seconds);
   }
 
+  // A refused photo or voice note asks to be sent again (P-039), until something of the same kind has gone since.
+  const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
+
   return (<div className="body" style={{ paddingTop: 16 }}>
     <h2 style={{ margin: "0 0 4px" }}>Bonjour {ctx.name.split(" ")[0]}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}
+
+    {redo && rec === null && <section style={{ padding: 16, margin: "0 0 14px", borderRadius: 16, background: "var(--bad-bg)", border: "2px solid var(--error)" }}>
+      <h3 style={{ margin: 0, fontSize: 21 }}>{redo.kind === "image" ? "Photo à refaire" : "Message à refaire"}</h3>
+      <p style={{ margin: "6px 0 14px", fontSize: 17 }}>{redo.label}{redo.note ? <> : <b>{redo.note.charAt(0).toLowerCase() + redo.note.slice(1)}</b></> : null}.{/floue/i.test(redo.note ?? "") ? " Posez la feuille à plat, à la lumière." : ""}</p>
+      {redo.kind === "image" ? <label style={{ ...tile, justifyContent: "center", minHeight: 64, margin: 0, background: "var(--primary)", color: "#fff", border: 0 }}><Icon name="camera" size={30} />Reprendre la photo
+          <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { photo(e.target.files?.[0]); e.target.value = ""; }} /></label>
+        : recorderSupported() && <button style={{ ...tile, justifyContent: "center", minHeight: 64, margin: 0, background: "var(--primary)", color: "#fff", border: 0 }} onClick={startVoice}><Icon name="mic" size={30} />Refaire le message</button>}
+    </section>}
 
     {rec !== null ? <div className="card" style={{ textAlign: "center", padding: 24 }}>
       <div style={{ fontSize: 20, fontWeight: 700, marginBottom: 6 }}><span style={{ display: "inline-block", width: 14, height: 14, borderRadius: "50%", background: "var(--error)", marginRight: 8 }} />Parlez maintenant</div>

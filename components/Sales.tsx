@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
-import { useCanMaintain } from "./useCan";
+import { useCanMoney } from "./useCan";
 import { invoicePdf } from "@/lib/invoicePdf";
 
 type SLine = { item_id?: string | null; label: string; unit?: string; qty: number; unit_price: number; total: number; delivered?: number; invoiced?: number };
@@ -20,7 +20,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { day: "2
 const sel: React.CSSProperties = { width: "100%", minHeight: 46, borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", padding: "0 10px" };
 
 export default function Sales({ ctx, openId }: { ctx: Ctx; openId?: string }) {
-  const can = useCanMaintain(ctx);
+  const can = useCanMoney(ctx);
   const [orders, setOrders] = useState<SO[]>([]); const [prods, setProds] = useState<Prod[]>([]); const [custs, setCusts] = useState<Party[]>([]);
   const [items, setItems] = useState<Level[]>([]); const [bals, setBals] = useState<Bal[]>([]); const [imps, setImps] = useState<Imp[]>([]);
   const [invOf, setInvOf] = useState<Record<string, string>>({});

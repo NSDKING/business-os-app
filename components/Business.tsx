@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
+import { useCanMoney } from "./useCan";
 import PaymentLink from "./PaymentLink";
 import BusinessTv from "./BusinessTv";
 
@@ -97,7 +98,7 @@ export default function Business({ ctx, embedded, wide }: { ctx: Ctx; embedded?:
 }
 
 function BusinessFarm({ ctx, embedded, wide }: { ctx: Ctx; embedded?: boolean; wide?: boolean }) {
-  const body = embedded ? undefined : "body";
+  const body = embedded ? undefined : "body"; const money = useCanMoney(ctx);
   const [sheets, setSheets] = useState<Sheet[]>([]); const [pays, setPays] = useState<Pay[]>([]);
   const [inv, setInv] = useState<Inv[]>([]); const [holds, setHolds] = useState<Hold[]>([]); const [busyPay, setBusyPay] = useState<string | null>(null); const [linked, setLinked] = useState<Set<string>>(new Set()); const [linking, setLinking] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false); const [sel, setSel] = useState<number | null>(null); const [table, setTable] = useState(false);
@@ -161,7 +162,7 @@ function BusinessFarm({ ctx, embedded, wide }: { ctx: Ctx; embedded?: boolean; w
           <Tile label="Alvéoles sorties" value={n0(kpi.trays)} />
           <Tile label="Écart de stock" value={(kpi.gap > 0 ? "+" : "") + n0(kpi.gap)} note={kpi.gap < 0 ? "œufs en moins que dans le livre" : "œufs en plus que dans le livre"} />
           {/* On the computer dashboard the money figures come from Argent (P-038); this one only counts payments sent by message. */}
-          {!wide && <Tile label="Encaissé (14 j)" value={n0(kpi.paid) + " FCFA"} />}
+          {!wide && money && <Tile label="Encaissé (14 j)" value={n0(kpi.paid) + " FCFA"} />}
         </div>
       </div>
 

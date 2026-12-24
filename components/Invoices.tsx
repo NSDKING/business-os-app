@@ -48,7 +48,7 @@ export default function Invoices({ ctx, openId }: { ctx: Ctx; openId?: string })
     if (me?.[0]) {
       const { data: ap } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).eq("permission", "appoint").is("revoked_at", null).limit(1);
       setAdmin(!!ap?.length);
-      const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["approve", "appoint"]).is("revoked_at", null).limit(1);
+      const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).in("permission", ["appoint", "money"]).is("revoked_at", null).limit(1);
       setCan(!!g?.length);
     }
   }, [ctx.business_id, ctx.person_id]);
