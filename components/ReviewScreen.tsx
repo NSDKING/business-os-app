@@ -32,13 +32,16 @@ const LABELS: Record<string, string> = {
   opening_total: "Oiseaux au début (total)", closing_total: "Oiseaux à la fin (total)",
   feed_am_total_kg: "Aliment matin (kg, total)", feed_pm_total_kg: "Aliment soir (kg, total)",
   feed_d1_total_kg: "D1 (kg, total)", feed_d2_total_kg: "D2 (kg, total)", feed_fin_total_kg: "Finition (kg, total)",
+  // Feed mill report (P-041)
+  material: "Matière", unit: "Unité", maize_kg: "Maïs", soy_kg: "Soja", mix_kg: "Mélange", shell_kg: "Coquille", bone_kg: "Os", palm_kg: "Palmiste", kg: "Kg",
   production_trays: "Production notée (alvéoles)", stock_trays: "Stock physique noté (alvéoles)",
 };
-const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)" };
-const TEXT_COLS = new Set(["size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status"]);
-const ORDER = ["size", "room", "bande", "feed", "customer", "vehicle", "item", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
+const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)",
+  materials: "Matières premières", feeds: "Aliment fabriqué (sacs de 50 kg)", recipes: "Recettes (kg pour 1 tonne)", stored: "Matières stockées à part", receipts: "Réception du jour" };
+const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status"]);
+const ORDER = ["material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "item", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
   "feed_am_kg", "feed_pm_kg", "feed_d1_kg", "feed_d2_kg", "feed_fin_kg", "eggs_8h", "eggs_10h", "eggs_12h", "eggs_15h", "eggs_total", "eggs", "trays",
-  "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment"];
+  "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment", "unit"];
 const label = (k: string) => LABELS[k] ?? k;
 const num = (v: unknown) => (typeof v === "number" ? v : v === "" || v == null ? null : Number(v));
 const filled = (v: unknown) => v != null && v !== "";
@@ -104,6 +107,9 @@ function mainFacts(kind: string, f: Fields): [string, string][] {
   const dead = int(f.dead_total) ?? sum("rooms", (r) => int(r.dead) ?? (int(r.dead_am) == null && int(r.dead_pm) == null ? null : (int(r.dead_am) ?? 0) + (int(r.dead_pm) ?? 0)));
   const out: [string, number | null, string?][] = kind === "broiler_report"
     ? [["Oiseaux à la fin", int(f.closing_total) ?? sum("rooms", (r) => int(r.closing))], ["Morts", dead], ["Vendus", int(f.sold_total) ?? sum("rooms", (r) => int(r.sold))]]
+    : kind === "feed_mill_report"
+    ? [["Aliment fabriqué", sum("feeds", (r) => int(r.production)), "sacs"], ...(["maïs", "soja"] as const).map((m): [string, number | null, string] =>
+        [`Reste de ${m}`, int(rows("materials").find((r) => String(r.material ?? "").toLowerCase().startsWith(m))?.closing), "kg"])]
     : [["Œufs ramassés", int(f.total_eggs_written) ?? sum("rooms", (r) => int(r.eggs_total))], ["Alvéoles sorties", int(f.sorties_trays)], ["Morts", dead],
        ["Écart de stock", sum("stock", (r) => int(r.gap)), "œufs"]];
   return out.filter((x) => x[1] != null).map(([l, v, u]) => [l, `${l.startsWith("Écart") && v! > 0 ? "+" : ""}${n0(v!).replace("-", "\u2212")}${u ? " " + u : ""}`]);
@@ -137,7 +143,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
     let on = true;
     supabase.from("current_record").select("fields").eq("business_id", d.business_id).eq("record_type_id", d.record_type_id)
       .order("occurred_at", { ascending: false }).limit(40)
-      .then(({ data }) => { if (on) setPrev(findPrevious({ date: day, site }, (data ?? []).map((x) => x.fields as Fields))); });
+      .then(({ data }) => { if (on) setPrev(findPrevious({ date: day, site }, (data ?? []).map((x) => x.fields as Fields), kind)); });
     return () => { on = false; };
   }, [isSheet, d.business_id, d.record_type_id, day, site]);
 

@@ -109,6 +109,9 @@ export function where(f: Fields, id: string, label: (k: string) => string): { na
   const row = p.table === "stock" ? { n: SIZE[String(r.size)] ?? `Œufs ${r.size}`, l: `ligne ${r.size}` }
     : p.table === "rooms" ? { n: `Salle ${roomNo(r.room) ?? r.room}`, l: `salle ${roomNo(r.room) ?? r.room}` }
     : p.table === "bandes" ? { n: `Bande ${r.bande}`, l: `bande ${r.bande}` }
+    : p.table === "materials" ? { n: String(r.material), l: `ligne ${r.material}` }
+    : p.table === "feeds" ? { n: `Aliment ${r.feed}`, l: `tableau Aliment, ligne ${r.feed}` }
+    : p.table === "recipes" ? { n: `Recette ${r.feed}`, l: `recette ${r.feed}` }
     : p.table === "feed_stock" ? { n: `Aliment ${r.feed}`, l: `ligne ${r.feed}` } : { n: `Ligne ${p.i + 1}`, l: `ligne ${p.i + 1}` };
   return { name: `${row.n}, ${(SAID[p.col] ?? label(p.col)).toLowerCase()}`, look: `Sur la photo : ${row.l}, colonne « ${label(p.col)} »` };
 }

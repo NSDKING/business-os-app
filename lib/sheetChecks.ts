@@ -6,7 +6,7 @@ export type Fields = Record<string, unknown>;
 // cells: "rooms:3.eggs_total" for a table cell, "total_eggs_written" for a single value
 export type Problem = { text: string; cells: string[] };
 
-export const SHEET_TYPES = ["daily_production_sheet", "broiler_report"];
+export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report"];
 // Feed bags on the farm's sheets weigh 50 kg (2 100 kg of layer feed = 42 bags on 18/11/2026).
 export const BAG_KG = 50;
 // Doubts found by these checks are saved on the draft with this prefix, so the review screen can
@@ -60,9 +60,14 @@ export function dayOf(d: unknown): number | null {
 const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
 
 // Yesterday's sheet of the same site among approved ones (any order).
-export function findPrevious(f: Fields, candidates: Fields[]): Fields | null {
+// The feed mill writes a report when it produces, not every day (P-041): there, the latest one of the 8 days before.
+export function findPrevious(f: Fields, candidates: Fields[], type?: string): Fields | null {
   const day = dayOf(f.date);
   if (day == null) return null;
+  if (type === "feed_mill_report") {
+    const near = candidates.filter((c) => { const d = dayOf(c.date); return d != null && d < day && d >= day - 8 && norm(c.site) === norm(f.site); });
+    return near.sort((a, b) => (dayOf(b.date) ?? 0) - (dayOf(a.date) ?? 0))[0] ?? null;
+  }
   return candidates.find((c) => dayOf(c.date) === day - 1 && norm(c.site) === norm(f.site)) ?? null;
 }
 
@@ -245,8 +250,50 @@ function broiler(f: Fields, prev: Fields | null): Problem[] {
   return out;
 }
 
+// Feed mill (P-041). A recipe is written for one tonne: 20 bags of 50 kg.
+export const BAGS_PER_BATCH = 20;
+const plain = (v: unknown) => norm(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
+const RECIPE: [string, string, RegExp][] = [
+  ["maize_kg", "maïs", /^mais/], ["soy_kg", "soja", /^soja/], ["mix_kg", "mélange", /^melange/],
+  ["shell_kg", "coquille", /^coq/], ["bone_kg", "os", /^os$/], ["palm_kg", "palmiste", /^palmiste/],
+];
+function mill(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const ms = rows(f.materials), fs = rows(f.feeds), rec = rows(f.recipes);
+  const book = (r: Row, name: string, id: string, plus: string, minus: string, unit: string) => {
+    const o = num(r.opening), a = num(r[plus]) ?? 0, u = num(r[minus]) ?? 0, c = num(r.closing);
+    if (o == null && num(r[plus]) == null) return;
+    if (c == null) { if ((o ?? 0) + a - u !== 0) add(`${name} : le stock de fin n'est pas écrit (il devrait rester ${fmt((o ?? 0) + a - u)}${unit}).`, `${id}.closing`); return; }
+    if ((o ?? 0) + a - u !== c) add(`${name} : ${fmt(o ?? 0)}${a ? ` + ${fmt(a)}` : ""} − ${fmt(u)} = ${fmt((o ?? 0) + a - u)}${unit}, la fiche dit ${fmt(c)}.`, `${id}.closing`);
+  };
+  ms.forEach((r, i) => book(r, String(r.material ?? "Matière"), `materials:${i}`, "received", "used", /sac/i.test(String(r.unit ?? "")) ? " sacs" : " kg"));
+  fs.forEach((r, i) => book(r, `Aliment ${r.feed}`, `feeds:${i}`, "production", "sorties", " sacs"));
+
+  // What the recipes ask for, against what was taken from the stock.
+  const made = fs.map((r) => ({ bags: num(r.production) ?? 0, recipe: rec.find((x) => plain(x.feed) === plain(r.feed)) })).filter((x) => x.bags > 0);
+  if (made.length && made.every((x) => x.recipe)) for (const [key, name, re] of RECIPE) {
+    const i = ms.findIndex((r) => re.test(plain(r.material)));
+    // Every feed holds maize, so a recipe written without it is incomplete and cannot be checked.
+    if (i < 0 || (key === "maize_kg" && made.some((x) => num(x.recipe![key]) == null))) continue;
+    const need = total(made.map((x) => (num(x.recipe![key]) ?? 0) * x.bags / BAGS_PER_BATCH)), used = num(ms[i].used) ?? 0;
+    if (Math.abs(need - used) >= 1) add(`${String(ms[i].material)} : les recettes demandent ${fmt(need)} kg, la fiche dit ${fmt(used)} kg utilisés (${signed(used - need)}).`, `materials:${i}.used`);
+  }
+
+  if (prev) {
+    const before = rows(prev.materials);
+    ms.forEach((r, i) => {
+      const y = before.find((p) => plain(p.material) === plain(r.material));
+      const left = y ? num(y.closing) : null, o = num(r.opening);
+      if (left != null && o != null && left !== o) add(`${r.material} : ${fmt(o)} au début, mais ${fmt(left)} à la fin du ${prev.date} (${signed(o - left)}).`, `materials:${i}.opening`);
+    });
+  }
+  return out;
+}
+
 export function sheetChecks(type: string, f: Fields, prev?: Fields | null): Problem[] {
   if (type === "daily_production_sheet") return layer(f, prev ?? null);
   if (type === "broiler_report") return broiler(f, prev ?? null);
+  if (type === "feed_mill_report") return mill(f, prev ?? null);
   return [];
 }
