@@ -6,9 +6,9 @@ export type Fields = Record<string, unknown>;
 // cells: "rooms:3.eggs_total" for a table cell, "total_eggs_written" for a single value
 export type Problem = { text: string; cells: string[] };
 
-export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report", "supplier_invoice", "delivery_note", "weighing_slip"];
+export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report", "supplier_invoice", "delivery_note", "weighing_slip", "utility_bill", "attendance_sheet"];
 // Papers that carry their own number (P-042). "Previous" is then the same paper, already saved: it must not count twice.
-export const NUMBERED = ["supplier_invoice", "delivery_note", "weighing_slip"];
+export const NUMBERED = ["supplier_invoice", "delivery_note", "weighing_slip", "utility_bill"];
 // Feed bags on the farm's sheets weigh 50 kg (2 100 kg of layer feed = 42 bags on 18/11/2026).
 export const BAG_KG = 50;
 // Doubts found by these checks are saved on the draft with this prefix, so the review screen can
@@ -70,6 +70,11 @@ export function findPrevious(f: Fields, candidates: Fields[], type?: string): Fi
   if (type && NUMBERED.includes(type)) {
     const no = code(f.number);
     return no ? candidates.find((c) => code(c.number) === no && who(c) === who(f)) ?? null : null;
+  }
+  // Attendance (P-044): a sheet already saved that holds one of the same people on one of the same days.
+  if (type === "attendance_sheet") {
+    const mine = new Set(attendance(f).filter((a) => a.on != null).map((a) => `${a.on} ${a.who}`));
+    return candidates.find((c) => attendance(c).some((a) => mine.has(`${a.on} ${a.who}`))) ?? null;
   }
   const day = dayOf(f.date);
   if (day == null) return null;
@@ -372,6 +377,69 @@ function weighing(f: Fields, prev: Fields | null): Problem[] {
   return out;
 }
 
+const dec = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 2 });
+
+// Attendance (P-044). One sheet can hold several days, separated by a line drawn by hand: `days` lists them, each row says which one it belongs to.
+// Older sheets have one date for everybody.
+function attendance(f: Fields): { who: string; on: number | null }[] {
+  const ds = rows(f.days);
+  return rows(f.rows).map((r) => ({ who: plain(r.name), on: dayOf(ds.length ? ds.find((d) => num(d.day) === num(r.day))?.date : f.date) }));
+}
+// People who signed another day of the sheet, but not this one.
+export function missingOn(f: Fields, day: number): string[] {
+  const rs = rows(f.rows), here = new Set(rs.filter((r) => num(r.day) === day).map((r) => plain(r.name)));
+  return [...new Map(rs.filter((r) => plain(r.name)).map((r) => [plain(r.name), String(r.name).trim()] as const))].filter((x) => !here.has(x[0])).map((x) => x[1]);
+}
+function presence(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const ds = rows(f.days), rs = rows(f.rows);
+  if (prev) add("Une feuille avec les mêmes personnes et les mêmes jours est déjà enregistrée.", "date");
+  if (!ds.length) return out;
+  ds.forEach((d, i) => {
+    const day = dayOf(d.date), before = i ? dayOf(ds[i - 1].date) : null;
+    if (day != null && before != null && day <= before) add(`Jour ${d.day} : le ${d.date} ne vient pas après le ${ds[i - 1].date}.`, `days:${i}.date`);
+    const seen = new Set<string>();
+    rs.forEach((r, k) => { if (num(r.day) !== num(d.day)) return; const n = plain(r.name); if (n && seen.has(n)) add(`Jour ${d.day} : ${r.name} est écrit deux fois.`, `rows:${k}.name`); seen.add(n); });
+  });
+  return out;
+}
+
+// Electricity bill (P-044).
+function bill(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const a = num(f.previous_index), b = num(f.current_index), k = num(f.kwh), rate = num(f.rate_fcfa), ht = num(f.ht_fcfa), vat = num(f.vat_fcfa), t = num(f.total_fcfa), old = num(f.arrears_fcfa), due = num(f.due_fcfa);
+  if (prev) add(`La facture ${f.number} est déjà enregistrée : ne la validez pas deux fois.`, "number");
+  if (a != null && b != null && k != null) { const used = (b - a) * (num(f.coef) || 1); if (Math.abs(used - k) > 0.05) add(`Compteur : ${dec(b)} − ${dec(a)} = ${dec(used)} kWh, la facture dit ${dec(k)}.`, "previous_index", "current_index", "kwh"); }
+  if (k != null && rate != null && ht != null && Math.abs(k * rate - ht) > 2) add(`${dec(k)} kWh × ${dec(rate)} = ${fmt(k * rate)} F, la facture dit ${fmt(ht)} hors taxes.`, "ht_fcfa");
+  if (ht != null && vat != null && t != null && Math.abs(ht + vat - t) > 1) add(`${fmt(ht)} + ${fmt(vat)} de TVA = ${fmt(ht + vat)} F, la facture dit ${fmt(t)}.`, "total_fcfa");
+  if (t != null && due != null && Math.abs(t + (old ?? 0) - due) > 1) add(`${fmt(t)}${old ? ` + ${fmt(old)} d'impayés` : ""} = ${fmt(t + (old ?? 0))} F, la facture dit ${fmt(due)} à payer.`, "due_fcfa");
+  const past = rows(f.history).map((r) => num(r.kwh)).filter((x): x is number => !!x);
+  if (k != null && past.length >= 3) { const usual = total(past) / past.length; if (k > usual * 1.3) add(`${dec(k)} kWh, contre ${fmt(usual)} d'habitude : ${fmt((k / usual - 1) * 100)} % de plus.`, "kwh"); }
+  return out;
+}
+
+// The weighbridge ticket of a truck against the delivery notes of the same truck (P-044): same plate, a day apart at most.
+// One truck can carry several notes, or be weighed twice in a day, so both sides are added up.
+export const bagKg = (item: unknown) => { const m = /(\d{1,3})\s*kg\b/i.exec(String(item ?? "")); return m && Number(m[1]) > 0 ? Number(m[1]) : BAG_KG; };
+export type Truck = { notes: string[]; slips: string[]; bags: number; kg: number; net: number | null; gap: number | null; ok: boolean };
+export function truckLoad(type: string, f: Fields, slips: Fields[], notes: Fields[]): Truck | null {
+  const plate = code(f.vehicle), day = dayOf(f.date);
+  if (!plate || day == null) return null;
+  const pick = (list: Fields[], mine: Fields | null) => {
+    const near = list.filter((x) => { const d = dayOf(x.date); return code(x.vehicle) === plate && d != null && Math.abs(d - day) <= 1; });
+    return [...(mine ? [mine] : []), ...near].filter((x, i, all) => i === all.findIndex((y) => code(y.number) === code(x.number) && who(y) === who(x)));
+  };
+  const ss = pick(slips, type === "weighing_slip" ? f : null), ns = pick(notes, type === "delivery_note" ? f : null);
+  const ls = ns.flatMap((n) => rows(n.lines));
+  const kg = total(ls.map((l) => (num(l.quantity) ?? 0) * bagKg(l.item)));
+  const nets = ss.map((s) => num(s.net_kg) || null), net = ss.length && complete(nets) ? total(nets) : null;
+  const gap = net != null && ns.length ? net - kg : null;
+  // Bags are never exactly 50 kg: 2 % either way is normal.
+  return { notes: ns.map((n) => String(n.number ?? "?")), slips: ss.map((s) => String(s.number ?? "?")), bags: total(ls.map((l) => num(l.quantity))), kg, net, gap, ok: gap != null && Math.abs(gap) <= kg * 0.02 };
+}
+
 export function sheetChecks(type: string, f: Fields, prev?: Fields | null): Problem[] {
   if (type === "daily_production_sheet") return layer(f, prev ?? null);
   if (type === "broiler_report") return broiler(f, prev ?? null);
@@ -379,5 +447,7 @@ export function sheetChecks(type: string, f: Fields, prev?: Fields | null): Prob
   if (type === "supplier_invoice") return invoice(f, prev ?? null);
   if (type === "delivery_note") return delivery(f, prev ?? null);
   if (type === "weighing_slip") return weighing(f, prev ?? null);
+  if (type === "utility_bill") return bill(f, prev ?? null);
+  if (type === "attendance_sheet") return presence(f, prev ?? null);
   return [];
 }

@@ -210,6 +210,11 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 .rv-q li{margin-bottom:6px}
 .rv-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .rv-two.one{grid-template-columns:1fr}
+.rv-day{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+.rv-day span{min-width:0;flex:1}.rv-day b{display:block}
+.rv-day input{width:158px;min-height:48px;flex:none}
+.rv-days .rv-two{margin-top:10px}.rv-days .rv-two button{font-size:17px}
+.rv-h{margin:0 0 6px;font-size:19px;font-weight:700;line-height:1.3}
 .rv-two button{min-height:60px;padding:4px 8px;border-radius:12px;border:2px solid var(--pending);background:var(--surface);font-weight:700;font-size:17px;font-variant-numeric:tabular-nums}
 .rv-q[aria-label] .rv-two button{font-size:26px}
 .rv-two button.on{background:var(--primary);border-color:var(--primary);color:#fff}

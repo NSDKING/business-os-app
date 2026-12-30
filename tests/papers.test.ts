@@ -1,7 +1,7 @@
 // Supplier papers (P-042). Same shapes as real ones; names, numbers and amounts are invented. Run: npm test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { arrived, findPrevious, sheetChecks, type Fields } from "../lib/sheetChecks";
+import { arrived, findPrevious, missingOn, sheetChecks, truckLoad, type Fields } from "../lib/sheetChecks";
 import { findDoubts } from "../lib/doubts";
 
 const S = "FOURNISSEUR SA";
@@ -42,4 +42,41 @@ test("a delivery note", () => {
 test("weighing slips", () => {
   assert.deepEqual(said("weighing_slip", { number: "T-1", weight_1_kg: 15000, weight_2_kg: 29000, net_kg: 14000 }), []);
   assert.match(said("weighing_slip", { number: "T-2", weight_1_kg: 48000, weight_2_kg: 0, net_kg: 0 })[0], /pesé qu'une fois/);
+});
+
+// P-044
+const sheet: Fields = { date: "12/09/2026", site: "Usine", days: [{ day: 1, date: "12/09/2026" }, { day: 2, date: null }], rows: [
+  { day: 1, name: "ALPHA", arrived: "7h46" }, { day: 1, name: "BETA", arrived: "8h30" }, { day: 2, name: "Alpha", arrived: "7h30" }] };
+test("attendance over several days", () => {
+  assert.deepEqual(said("attendance_sheet", sheet), []);
+  assert.deepEqual(missingOn(sheet, 1), []); assert.deepEqual(missingOn(sheet, 2), ["BETA"]);
+  const dated = (d: string) => ({ ...sheet, days: [{ day: 1, date: "12/09/2026" }, { day: 2, date: d }] });
+  assert.deepEqual(said("attendance_sheet", dated("14/09/2026")), []);
+  assert.match(said("attendance_sheet", dated("12/09/2026"))[0], /ne vient pas après/);
+  assert.match(said("attendance_sheet", { ...sheet, rows: [{ day: 1, name: "ALPHA" }, { day: 1, name: "alpha" }] })[0], /deux fois/);
+});
+test("the same attendance twice, but not another team on the same day", () => {
+  assert.equal(findPrevious(sheet, [sheet], "attendance_sheet"), sheet);
+  assert.equal(findPrevious({ ...sheet, rows: [{ day: 1, name: "GAMMA" }] }, [sheet], "attendance_sheet"), null);
+  const old: Fields = { date: "12/09/2026", present: 1, absent: 0, rows: [{ name: "Beta", status: "présent" }] };
+  assert.equal(findPrevious(sheet, [old], "attendance_sheet"), old); assert.deepEqual(said("attendance_sheet", old), []);
+});
+const power: Fields = { supplier: "Eneo", number: "9001", date: "02/11/2025", previous_index: 1000.71, current_index: 1500.5, coef: 1, kwh: 499.79, rate_fcfa: 100, ht_fcfa: 49979, vat_fcfa: 9621, total_fcfa: 59600, arrears_fcfa: 0, due_fcfa: 59600,
+  history: [{ month: "09/2025", kwh: 600 }, { month: "08/2025", kwh: 650 }, { month: "07/2025", kwh: 700 }] };
+test("an electricity bill", () => {
+  assert.deepEqual(said("utility_bill", power), []);
+  assert.match(said("utility_bill", { ...power, current_index: 1600.5 })[0], /599,79 kWh/);
+  assert.match(said("utility_bill", { ...power, due_fcfa: 69600 })[0], /à payer/);
+  assert.match(said("utility_bill", { ...power, history: [{ kwh: 300 }, { kwh: 300 }, { kwh: 300 }] })[0], /67 % de plus/);
+});
+test("a truck's ticket against its notes", () => {
+  const slip: Fields = { number: "T-9", date: "04/08/2026", vehicle: "LT 000 XX", net_kg: 14000 };
+  const note = (number: string, quantity: number, item = "SOJA 50 KG", vehicle = "LT-000-XX"): Fields => ({ number, date: "04/08/2026", from: "Usine", vehicle, lines: [{ item, quantity }] });
+  const one = truckLoad("weighing_slip", slip, [], [note("1", 200)])!;
+  assert.equal(one.gap, 4000); assert.equal(one.ok, false);
+  const two = truckLoad("weighing_slip", slip, [], [note("1", 200), note("1", 200), note("2", 160, "POUSSIN 25 Kg"), note("3", 90, "SOJA", "CE 1")])!;
+  assert.equal(two.kg, 14000); assert.equal(two.ok, true); assert.deepEqual(two.notes, ["1", "2"]);
+  assert.equal(truckLoad("delivery_note", note("1", 280), [slip], [])!.ok, true);
+  assert.equal(truckLoad("weighing_slip", { ...slip, net_kg: 0 }, [], [note("1", 200)])!.gap, null);
+  assert.equal(truckLoad("weighing_slip", { ...slip, vehicle: null }, [], []), null);
 });

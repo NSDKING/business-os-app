@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { mediaUrl } from "@/lib/media";
 import { supabase, type Draft } from "@/lib/supabase";
-import { NUMBERED, SHEET_TYPES, arrived, dayOf, findPrevious, sheetChecks, num as int } from "@/lib/sheetChecks";
+import { NUMBERED, SHEET_TYPES, arrived, dayOf, findPrevious, missingOn, sheetChecks, truckLoad, num as int } from "@/lib/sheetChecks";
 import { findDoubts, getCell, setCell as put, where, type Doubts } from "@/lib/doubts";
 import PaymentLink from "./PaymentLink";
 import Icon from "./Icon";
@@ -38,12 +38,15 @@ const LABELS: Record<string, string> = {
   supplier: "Fournisseur", number: "Numéro", unit_price: "Prix", total: "Total", total_fcfa: "Total (FCFA)", vat_fcfa: "TVA (FCFA)", paid_fcfa: "Payé (FCFA)", due_fcfa: "Reste à payer (FCFA)", delivered_on: "Livrée le", ref: "Référence",
   from: "De", to: "Vers", driver: "Chauffeur", received_by: "Reçu par", batches: "Mélanges", per_batch: "Sacs par mélange", total_quantity: "Total (sacs)",
   weighed_by: "Pont-bascule", weight_1_kg: "Pesée 1 (kg)", weight_2_kg: "Pesée 2 (kg)", net_kg: "Poids net (kg)", declared_kg: "Poids déclaré (kg)",
+  // Attendance over several days and electricity bills (P-044)
+  day: "Jour", arrived: "Arrivée", left: "Départ", work: "Travail",
+  contract: "Contrat", meter: "Compteur", reading_date: "Relevé le", due_on: "À payer avant le", previous_index: "Ancien index", current_index: "Nouvel index", coef: "Coefficient", kwh: "kWh", rate_fcfa: "Prix du kWh (FCFA)", ht_fcfa: "Hors taxes (FCFA)", arrears_fcfa: "Impayés (FCFA)", month: "Mois",
   production_trays: "Production notée (alvéoles)", stock_trays: "Stock physique noté (alvéoles)",
 };
 const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)",
-  materials: "Matières premières", feeds: "Aliment fabriqué (sacs de 50 kg)", recipes: "Recettes (kg pour 1 tonne)", stored: "Matières stockées à part", receipts: "Réception du jour", payments: "Versements", deliveries: "Livraisons notées" };
-const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status", "date", "method", "ref"]);
-const ORDER = ["material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "date", "item", "batches", "per_batch", "quantity", "unit_price", "total", "amount_fcfa", "method", "ref", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
+  materials: "Matières premières", feeds: "Aliment fabriqué (sacs de 50 kg)", recipes: "Recettes (kg pour 1 tonne)", stored: "Matières stockées à part", receipts: "Réception du jour", payments: "Versements", deliveries: "Livraisons notées", days: "Jours", history: "Mois d’avant" };
+const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status", "date", "method", "ref", "arrived", "left", "work", "month"]);
+const ORDER = ["day", "month", "kwh", "name", "arrived", "status", "material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "date", "item", "batches", "per_batch", "quantity", "unit_price", "total", "amount_fcfa", "method", "ref", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
   "feed_am_kg", "feed_pm_kg", "feed_d1_kg", "feed_d2_kg", "feed_fin_kg", "eggs_8h", "eggs_10h", "eggs_12h", "eggs_15h", "eggs_total", "eggs", "trays",
   "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment", "unit"];
 const label = (k: string) => LABELS[k] ?? k;
@@ -51,7 +54,11 @@ const num = (v: unknown) => (typeof v === "number" ? v : v === "" || v == null ?
 const filled = (v: unknown) => v != null && v !== "";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
-const show = (v: unknown) => (typeof v === "number" ? n0(v) : String(v ?? "—"));
+const show = (v: unknown) => (typeof v === "number" ? v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : String(v ?? "—"));
+// The date boxes of the phone speak "2026-09-12", the sheets "12/09/2026".
+const toBox = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim()); return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""; };
+const fromBox = (v: string) => (v ? v.split("-").reverse().join("/") : null);
+const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs[xs.length - 1]}` : xs[0] ?? "");
 const first = (s?: string) => (s ?? "").trim().split(" ")[0];
 // "17/11/2026" → "17 novembre"
 const dayName = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim());
@@ -119,6 +126,9 @@ function mainFacts(kind: string, f: Fields): [string, string][] {
        ["Sacs achetés", sum("lines", (r) => int(r.quantity))], ["Sacs arrivés", arrived(f).reduce((a, b) => a + b, 0)]]
     : kind === "delivery_note" ? [["Sacs livrés", int(f.total_quantity) ?? sum("lines", (r) => int(r.quantity))]]
     : kind === "weighing_slip" ? [["Poids net", int(f.net_kg) || null, "kg"]]
+    : kind === "utility_bill" ? [["À payer", int(f.due_fcfa) ?? int(f.total_fcfa), "F"], ["Consommation", int(f.kwh), "kWh"]]
+    : kind === "attendance_sheet" ? (rows("days").length ? [["Jours", rows("days").length], ["Personnes", new Set(rows("rows").map((r) => String(r.name ?? "").trim().toLowerCase())).size], ["Absences", rows("rows").filter((r) => /^abs/i.test(String(r.status ?? ""))).length]]
+      : [["Présents", int(f.present)], ["Absents", int(f.absent)]])
     : [["Œufs ramassés", int(f.total_eggs_written) ?? sum("rooms", (r) => int(r.eggs_total))], ["Alvéoles sorties", int(f.sorties_trays)], ["Morts", dead],
        ["Écart de stock", sum("stock", (r) => int(r.gap)), "œufs"]];
   return out.filter((x) => x[1] != null).map(([l, v, u]) => [l, `${l.startsWith("Écart") && v! > 0 ? "+" : ""}${n0(v!).replace("-", "\u2212")}${u ? " " + u : ""}`]);
@@ -180,8 +190,47 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   }, [isSheet, kind, f, prev, doubts, questions, settled]);
   const sumsOpen = sums.length > 0 && okSums !== sums.join("|");
   const open = questions.filter((q) => !settled.has(q.cell)).length + (sumsOpen ? 1 : 0) + (asks.length && !okAsks ? 1 : 0);
-  const twice = numbered && !!prev; // the same paper, photographed twice
-  const ready = !!doubts && open === 0 && !twice;
+  const twice = (numbered || kind === "attendance_sheet") && !!prev; // the same paper, photographed twice
+  // Attendance over several days (P-044): the sheet often dates only the first one, so somebody gives the others.
+  const isDays = kind === "attendance_sheet" && Array.isArray(f.days) && f.days.length > 0;
+  const days = isDays ? (f.days as Row[]) : []; const undated = days.filter((x) => dayOf(x.date) == null).length;
+  const people = isDays && Array.isArray(f.rows) ? (f.rows as Row[]) : [];
+  const [notAbsent, setNotAbsent] = useState<Set<number>>(new Set());
+  function setDay(i: number, v: string | null) { setF((x) => ({ ...x, ...(i === 0 ? { date: v } : {}), days: (x.days as Row[]).map((r, k) => (k === i ? { ...r, date: v } : r)) })); }
+  // Working days one after the other, Sundays left out. A help to fill in, never done by itself.
+  function followOn() {
+    const t = dayOf(days[0]?.date); if (t == null) return;
+    let k = t; const out = days.map((r, i) => { if (i) do k++; while (new Date(k * 86400000).getUTCDay() === 0); const u = new Date(k * 86400000);
+      return { ...r, date: `${String(u.getUTCDate()).padStart(2, "0")}/${String(u.getUTCMonth() + 1).padStart(2, "0")}/${u.getUTCFullYear()}` }; });
+    setF((x) => ({ ...x, days: out }));
+  }
+  const markAbsent = (day: number, names: string[]) => setF((x) => ({ ...x, rows: [...(x.rows as Row[]), ...names.map((name) => ({ day, name, status: "absent" }))] }));
+  const missing = days.map((x) => ({ day: int(x.day) ?? 0, date: x.date, names: missingOn(f, int(x.day) ?? 0) })).filter((x) => x.names.length && !notAbsent.has(x.day));
+
+  // An electricity bill does not say whether it was paid: whoever approves it does (P-044).
+  const isBill = kind === "utility_bill"; const [billPaid, setBillPaid] = useState<boolean | null>(null);
+
+  // The truck: its weighbridge ticket and its delivery notes, approved or still waiting (P-044).
+  const isTruck = kind === "weighing_slip" || kind === "delivery_note";
+  const [truck, setTruck] = useState<{ slips: Fields[]; notes: Fields[] } | null>(null);
+  useEffect(() => {
+    if (!isTruck) return; let on = true;
+    (async () => {
+      const { data: ts } = await supabase.from("record_type").select("id,name").eq("business_id", d.business_id).in("name", ["weighing_slip", "delivery_note"]);
+      const ids = (ts ?? []).map((t) => t.id); if (!ids.length) return;
+      const [{ data: rs }, { data: ds }] = await Promise.all([
+        supabase.from("current_record").select("record_type_id,fields").eq("business_id", d.business_id).in("record_type_id", ids).order("occurred_at", { ascending: false }).limit(400),
+        supabase.from("draft").select("id,record_type_id,fields").eq("business_id", d.business_id).eq("status", "proposed").in("record_type_id", ids)]);
+      const all = [...(rs ?? []), ...(ds ?? []).filter((x) => x.id !== d.id)];
+      const of = (name: string) => all.filter((x) => x.record_type_id === ts?.find((t) => t.name === name)?.id).map((x) => x.fields as Fields);
+      if (on) setTruck({ slips: of("weighing_slip"), notes: of("delivery_note") });
+    })();
+    return () => { on = false; };
+  }, [isTruck, d.business_id, d.id]);
+  const load = useMemo(() => (isTruck && truck ? truckLoad(kind, f, truck.slips, truck.notes) : null), [isTruck, truck, kind, f]);
+
+  const todo = open + (undated && !twice ? 1 : 0) + (isBill && canMoney && billPaid === null && !twice ? 1 : 0);
+  const ready = !!doubts && todo === 0 && !twice;
   // An invoice goes to Achats when it is approved (P-042). Bags of an old invoice are used by now: they should not come back into the stock.
   const isInvoice = kind === "supplier_invoice";
   const inBags = useMemo(() => (isInvoice ? arrived(f) : []), [isInvoice, f]); const came = inBags.reduce((a, b) => a + b, 0);
@@ -189,7 +238,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   const toStock = stockPick ?? (dayOf(f.date) ?? 0) >= Math.floor(new Date(d.created_at).getTime() / 86400000) - 14;
 
   function answer(cell: string, v: number) { setF((x) => put(x, cell, v)); setSettled((s) => new Set(s).add(cell)); }
-  function setScalar(k: string, v: string) { setF((x) => ({ ...x, [k]: typeof d.fields[k] === "number" ? num(v.replace(/[\s\u202f\u00a0]/g, "")) : v })); setSettled((s) => new Set(s).add(k)); }
+  function setScalar(k: string, v: string) { setF((x) => ({ ...x, [k]: typeof d.fields[k] === "number" ? (/[.,]$/.test(v) ? v : num(v.replace(/[\s\u202f\u00a0]/g, "").replace(",", "."))) : v })); setSettled((s) => new Set(s).add(k)); }
   function editCell(key: string, i: number, k: string, v: string, text: boolean) {
     const id = `${key}:${i}.${k}`;
     setF((x) => put(x, id, text ? (v === "" ? null : v) : v === "" ? null : Number(v.replace(/[^\d-]/g, "")))); setSettled((s) => new Set(s).add(id));
@@ -213,6 +262,12 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       const { error: e2 } = await supabase.rpc("post_supplier_invoice", { p_draft: d.id, p_arrived: arrived(ff), p_stock: toStock });
       if (e2) setNotPosted(e2.message);
     }
+    if (!error && isBill && canMoney) {
+      const { error: e2 } = await supabase.rpc("post_utility_bill", { p_draft: d.id, p_paid: !!billPaid });
+      if (e2) setNotPosted(e2.message);
+    }
+    // The days go to Personnel at once; opening Personnel does it too, so a failure here loses nothing.
+    if (!error && kind === "attendance_sheet") await supabase.rpc("sync_attendance", { p_business: d.business_id });
     setBusy(false);
     if (error) setErr(/^Déjà/.test(error.message) ? error.message : "Impossible de valider. Vérifiez vos droits ou le réseau, puis réessayez.");
     else if ("amount_fcfa" in ff && data) { setPaid(String(data)); onReviewed(); } // a payment: offer to link it to an order
@@ -236,7 +291,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   if (done) return (<>
     <div className="body rv-done"><span className={"rv-mark" + (done === "refused" ? " no" : "")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
       <h1>{done === "approved" ? "C’est validé" : who ? `Renvoyé à ${who}` : "C’est refusé"}</h1>
-      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? (notPosted ? `Mais elle n’est pas entrée dans les achats : ${notPosted}.` : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
+      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? (notPosted ? `Mais elle n’est pas entrée dans les achats : ${notPosted}.` : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : isBill ? "" : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : isBill ? (billPaid ? "Elle est dans les achats, notée payée. La caisse n’a pas changé." : "Elle est dans les achats, à payer.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
     <div className="rv-foot rv-col">
       {left > 0 && <button className="primary rv-main" onClick={onNext}>{left > 1 ? `Suivant (${left} restent)` : "Suivant (1 reste)"}</button>}
       <button className={left > 0 ? "rv-link" : "primary rv-main"} onClick={onBack}>Retour à la liste</button></div></>);
@@ -255,7 +310,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       <div key={k} style={{ marginTop: 14 }}><b>{TABLE_TITLES[k] ?? label(k)}</b>
         <Table rows={rows} editing={editing} bad={bad} field={k} onCell={(i, c, v, text) => editCell(k, i, c, v, text)} /></div>))}
   </>;
-  const reasons = [...(numbered ? [TWICE] : []), ...(d.photo ? WITH_PHOTO : NO_PHOTO), OTHER];
+  const reasons = [...(twice || numbered ? [TWICE] : []), ...(d.photo ? WITH_PHOTO : NO_PHOTO), OTHER];
 
   return (<>
     <div className="rv-head"><button className="rv-back" aria-label="Retour à la liste" onClick={onBack}><Icon name="back" size={26} /></button>
@@ -301,6 +356,33 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           <div className="rv-two"><button className={toStock ? "on" : ""} aria-pressed={toStock} onClick={() => setStockPick(true)}>Oui</button>
             <button className={toStock ? "" : "on"} aria-pressed={!toStock} onClick={() => setStockPick(false)}>Non</button></div></section>}
 
+        {isDays && doubts && !twice && <section className="rv-q rv-days">
+          <h2>{undated ? "Quelle est la date de chaque jour ?" : "Dates de la feuille"}</h2>
+          {undated > 0 && <p>La feuille compte {days.length} jours{undated < days.length ? `, mais ${undated > 1 ? `${undated} dates ne sont pas écrites` : "une date n’est pas écrite"}` : ""}.</p>}
+          {days.map((x, i) => <label key={i} className="rv-day"><span><b>Jour {String(x.day)}</b>{list([...new Set(people.filter((r) => int(r.day) === int(x.day) && !/^abs/i.test(String(r.status ?? ""))).map((r) => String(r.name ?? "?")))])}</span>
+            <input type="date" aria-label={`Date du jour ${x.day}`} value={toBox(x.date)} onChange={(e) => setDay(i, fromBox(e.target.value))} /></label>)}
+          {undated > 0 && days.length > 1 && dayOf(days[0].date) != null && <div className="rv-two one"><button onClick={followOn}>Jours qui se suivent, sans dimanche</button></div>}
+        </section>}
+
+        {doubts && !twice && missing.map((m) => <section key={m.day} className="rv-q">
+          <h2>{list(m.names)} : absent{m.names.length > 1 ? "s" : ""} le jour {m.day} ?</h2>
+          <p>{m.names.length > 1 ? "Ils n’ont" : "Cette personne n’a"} pas signé{m.date ? ` le ${dayName(m.date)}` : ""}. Une absence compte dans la paie.</p>
+          <div className="rv-two"><button onClick={() => markAbsent(m.day, m.names)}>Oui, absent{m.names.length > 1 ? "s" : ""}</button>
+            <button onClick={() => setNotAbsent((s) => new Set(s).add(m.day))}>Non</button></div></section>)}
+
+        {isBill && canMoney && canApprove && doubts && !twice && <section className="rv-q">
+          <h2>Cette facture est-elle déjà payée ?</h2>
+          <p>{f.due_on ? `À payer avant le ${String(f.due_on)}${(dayOf(f.due_on) ?? 1e9) < Math.floor(new Date().getTime() / 86400000) ? " : la date est passée." : "."}` : "Le papier ne le dit pas."}</p>
+          <div className="rv-two"><button className={billPaid === true ? "on" : ""} aria-pressed={billPaid === true} onClick={() => setBillPaid(true)}>Oui</button>
+            <button className={billPaid === false ? "on" : ""} aria-pressed={billPaid === false} onClick={() => setBillPaid(false)}>Non, à payer</button></div></section>}
+
+        {load && !twice && (load.net != null || load.slips.length > 0) && <section className={load.gap != null && !load.ok ? "rv-q" : "rv-card"}>
+          <h2 className="rv-h">{load.gap == null ? "Bon et pesée" : load.ok ? "Le poids correspond aux bons" : load.gap > 0 ? `${n0(load.gap)} kg de plus que sur les bons` : `Il manque ${n0(-load.gap)} kg`}</h2>
+          {load.notes.length > 0 && <div className="fact rv-fact"><span className="muted">{load.notes.length > 1 ? "Bons" : "Bon"} {list(load.notes)}</span><b className="nb">{n0(load.bags)} sacs, {n0(load.kg)} kg</b></div>}
+          {load.net != null && <div className="fact rv-fact"><span className="muted">Pesé au pont-bascule</span><b className="nb">{n0(load.net)} kg</b></div>}
+          {load.gap == null ? <p className="muted">{load.notes.length ? "Le ticket ne donne pas de poids net." : "Aucun bon trouvé pour ce camion ce jour-là. Envoyez sa photo pour comparer."}</p>
+            : !load.ok && load.gap > 0 ? <p>Il manque peut-être un autre bon pour ce camion ({String(f.vehicle)}).</p> : null}</section>}
+
         <section className="rv-card" id="rv-all">
           {amount != null && <div className="rv-amount">{n0(amount)} <span>FCFA</span></div>}
           {isSheet && !editing && mainFacts(kind, f).map(([l, v]) => <div key={l} className="fact rv-fact"><span className="muted">{l}</span><b className="nb">{v}</b></div>)}
@@ -319,7 +401,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       {err && <p className="rv-no" role="alert">{err}</p>}
       {ask ? <CustomerPick business={d.business_id} name={ask.name} onCancel={() => setAsk(null)} onPick={(nm) => { const ff = { ...f, [ask.key]: nm }; setF(ff); setAsk(null); send(ff); }} />
         : canApprove ? <>
-          {!ready && doubts && <p className="muted">{twice ? "Déjà enregistré : refusez ce double" : open > 1 ? `${open} points à confirmer avant de valider` : "1 point à confirmer avant de valider"}</p>}
+          {!ready && doubts && <p className="muted">{twice ? "Déjà enregistré : refusez ce double" : todo > 1 ? `${todo} points à confirmer avant de valider` : "1 point à confirmer avant de valider"}</p>}
           <div className="rv-btns"><button disabled={busy} onClick={() => setRefusing(true)}>Refuser</button>
             <button className="primary rv-main" disabled={busy || !ready} onClick={approve}><Icon name="check" size={26} />Tout est bon</button></div></>
         : <><p className="muted">Vous ne pouvez pas valider ce rapport.{approvers.length > 0 ? ` Peuvent le faire : ${approvers.join(", ")}.` : ""}</p>

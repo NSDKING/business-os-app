@@ -7,7 +7,7 @@ import { useCanMoney } from "./useCan";
 import { payslipPdf } from "@/lib/payslipPdf";
 
 type Emp = { id: string; name: string; role: string | null; monthly_salary_fcfa: number; alias: string | null };
-type Att = { employee_id: string; on_date: string; status: "present" | "absent" | "leave" };
+type Att = { employee_id: string; on_date: string; status: "present" | "absent" | "leave"; arrived: string | null; left_at: string | null };
 type Adv = { employee_id: string; amount_fcfa: number };
 type Slip = { id: string; employee_id: string; employee_name: string; month: string; number: string | null; base_fcfa: number; work_days: number; absent_days: number; absence_deduction_fcfa: number; advances_fcfa: number; bonus_fcfa: number; other_deduction_fcfa: number; net_fcfa: number; status: string; paid_at: string | null };
 type Acc = { id: string; name: string };
@@ -31,7 +31,7 @@ export default function Staff({ ctx }: { ctx: Ctx }) {
   const load = useCallback(async () => {
     const [{ data: e }, { data: a }, { data: ad }, { data: sl }, { data: ac }, { data: bz }] = await Promise.all([
       supabase.from("employee").select("id,name,role,monthly_salary_fcfa,alias").eq("business_id", ctx.business_id).eq("active", true).order("name"),
-      supabase.from("attendance_day").select("employee_id,on_date,status").eq("business_id", ctx.business_id).gte("on_date", iso(new Date(now.getFullYear(), now.getMonth() - 1, 1))),
+      supabase.from("attendance_day").select("employee_id,on_date,status,arrived,left_at").eq("business_id", ctx.business_id).gte("on_date", iso(new Date(now.getFullYear(), now.getMonth() - 1, 1))),
       supabase.from("staff_advance").select("employee_id,amount_fcfa").eq("business_id", ctx.business_id).is("payslip_id", null),
       supabase.from("payslip").select("*").eq("business_id", ctx.business_id).neq("status", "cancelled").order("month", { ascending: false }).limit(60),
       supabase.from("money_account").select("id,name").eq("business_id", ctx.business_id).eq("active", true).order("name"),
@@ -92,8 +92,8 @@ export default function Staff({ ctx }: { ctx: Ctx }) {
     {emps.length > 0 && <div className="card"><h3 style={{ marginBottom: 2 }}>Présence</h3>
       <div className="muted" style={{ marginBottom: 6 }}>Les fiches de présence approuvées remplissent les jours toutes seules. Corrigez ici si besoin.</div>
       <p><input type="date" value={date} onChange={(x) => setDate(x.target.value)} /></p>
-      {emps.map((e) => { const cur = statusOn(e.id, date); return <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, padding: "6px 0", borderTop: "1px solid var(--line)" }}>
-        <span style={{ minWidth: 80 }}>{e.name}</span>
+      {emps.map((e) => { const cur = statusOn(e.id, date); const at = att.find((x) => x.employee_id === e.id && x.on_date === date); return <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, padding: "6px 0", borderTop: "1px solid var(--line)" }}>
+        <span style={{ minWidth: 80 }}>{e.name}{(at?.arrived || at?.left_at) && <div className="muted" style={{ fontSize: 12 }}>{[at.arrived, at.left_at].filter(Boolean).join(" à ")}</div>}</span>
         <span style={{ display: "flex", gap: 4 }}>{(["present", "absent", "leave"] as const).map((s) => <button key={s} className={cur === s ? "primary" : ""} style={{ minHeight: 36, padding: "0 10px", fontSize: 13 }} disabled={busy === e.id + date}
           onClick={() => act(e.id + date, () => supabase.rpc("set_attendance", { p_business: ctx.business_id, p_employee: e.id, p_date: date, p_status: s }), "Présence enregistrée.")}>{ST[s]}</button>)}</span></div>; })}</div>}
 
