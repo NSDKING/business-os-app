@@ -6,7 +6,9 @@ export type Fields = Record<string, unknown>;
 // cells: "rooms:3.eggs_total" for a table cell, "total_eggs_written" for a single value
 export type Problem = { text: string; cells: string[] };
 
-export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report"];
+export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report", "supplier_invoice", "delivery_note", "weighing_slip"];
+// Papers that carry their own number (P-042). "Previous" is then the same paper, already saved: it must not count twice.
+export const NUMBERED = ["supplier_invoice", "delivery_note", "weighing_slip"];
 // Feed bags on the farm's sheets weigh 50 kg (2 100 kg of layer feed = 42 bags on 18/11/2026).
 export const BAG_KG = 50;
 // Doubts found by these checks are saved on the draft with this prefix, so the review screen can
@@ -58,10 +60,17 @@ export function dayOf(d: unknown): number | null {
   return m ? Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1])) / 86400000 : null;
 }
 const norm = (v: unknown) => String(v ?? "").trim().toLowerCase();
+const code = (v: unknown) => String(v ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+// Two suppliers, or two sites, may both have a paper number 51.
+const who = (f: Fields) => code(f.supplier ?? f.from ?? f.weighed_by);
 
 // Yesterday's sheet of the same site among approved ones (any order).
 // The feed mill writes a report when it produces, not every day (P-041): there, the latest one of the 8 days before.
 export function findPrevious(f: Fields, candidates: Fields[], type?: string): Fields | null {
+  if (type && NUMBERED.includes(type)) {
+    const no = code(f.number);
+    return no ? candidates.find((c) => code(c.number) === no && who(c) === who(f)) ?? null : null;
+  }
   const day = dayOf(f.date);
   if (day == null) return null;
   if (type === "feed_mill_report") {
@@ -254,7 +263,7 @@ function broiler(f: Fields, prev: Fields | null): Problem[] {
 export const BAGS_PER_BATCH = 20;
 const plain = (v: unknown) => norm(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ");
 const RECIPE: [string, string, RegExp][] = [
-  ["maize_kg", "maïs", /^mais/], ["soy_kg", "soja", /^soja/], ["mix_kg", "mélange", /^melange/],
+  ["maize_kg", "maïs", /^mais/], ["soy_kg", "soja", /^soja/], ["mix_kg", "mélange", /^(melange|son\b)/],
   ["shell_kg", "coquille", /^coq/], ["bone_kg", "os", /^os$/], ["palm_kg", "palmiste", /^palmiste/],
 ];
 function mill(f: Fields, prev: Fields | null): Problem[] {
@@ -291,9 +300,84 @@ function mill(f: Fields, prev: Fields | null): Problem[] {
   return out;
 }
 
+const total0 = (r: Row, k: string) => num(r[k]) ?? 0;
+// Suppliers print the same article on several lines: deliveries are compared per article.
+const same = (a: unknown, b: unknown) => { const x = plain(a), y = plain(b); return !!x && !!y && (x === y || x.includes(y) || y.includes(x)); };
+
+// How much of each invoice line has arrived. A date "Livrée" with no quantities means everything did.
+export function arrived(f: Fields): number[] {
+  const ls = rows(f.lines), ds = rows(f.deliveries).filter((d) => num(d.quantity) != null);
+  if (!ds.length) return ls.map((l) => (f.delivered_on ? total0(l, "quantity") : 0));
+  const left = ds.map((d) => total0(d, "quantity"));
+  // A delivery that names no article belongs to the only one there is.
+  const fits = (d: Row, l: Row) => (d.item ? same(d.item, l.item) : ls.length === 1);
+  return ls.map((l) => { let got = 0; ds.forEach((d, i) => { if (!fits(d, l)) return; const q = Math.min(left[i], total0(l, "quantity") - got); if (q > 0) { got += q; left[i] -= q; } }); return got; });
+}
+
+function invoice(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const ls = rows(f.lines), t = num(f.total_fcfa), paid = num(f.paid_fcfa), due = num(f.due_fcfa);
+  if (prev) add(`La facture ${f.number} est déjà enregistrée : ne la validez pas deux fois.`, "number");
+  ls.forEach((l, i) => { const q = num(l.quantity), p = num(l.unit_price), s = num(l.total);
+    if (q != null && p != null && s != null && Math.round(q * p) !== s) add(`${l.item} : ${fmt(q)} × ${fmt(p)} = ${fmt(q * p)} F, la facture dit ${fmt(s)}.`, `lines:${i}.quantity`, `lines:${i}.unit_price`, `lines:${i}.total`); });
+  const sums = ls.map((l) => num(l.total));
+  if (t != null && ls.length && complete(sums) && total(sums) + total0(f, "vat_fcfa") !== t) add(`Les lignes font ${fmt(total(sums) + total0(f, "vat_fcfa"))} F, la facture dit ${fmt(t)}.`, "total_fcfa");
+  const ps = rows(f.payments).map((r) => num(r.amount_fcfa));
+  if (paid != null && ps.length && complete(ps) && total(ps) !== paid) add(`Les versements font ${fmt(total(ps))} F, la facture dit ${fmt(paid)} payés.`, "paid_fcfa");
+  if (t != null && paid != null && due != null && t - paid !== due) add(`${fmt(t)} − ${fmt(paid)} payés = ${fmt(t - paid)} F, la facture dit ${fmt(due)} à payer.`, "due_fcfa");
+
+  const day = dayOf(f.date);
+  const early = (v: unknown, cell: string) => { const d = dayOf(v); if (d != null && day != null && d < day) add(`Livraison notée le ${v}, avant la facture du ${f.date}.`, cell); };
+  early(f.delivered_on, "delivered_on");
+  rows(f.deliveries).forEach((d, i) => early(d.date, `deliveries:${i}.date`));
+  // Written quantities only: an invoice with no word about delivery is simply still expected.
+  const ds = rows(f.deliveries).filter((d) => num(d.quantity) != null);
+  if (ds.length) {
+    const asked = total(ls.map((l) => num(l.quantity))), got = total(ds.map((d) => num(d.quantity)));
+    const cells = rows(f.deliveries).map((_, i) => `deliveries:${i}.quantity`);
+    if (ds.every((d) => d.item) || ls.length === 1) ls.forEach((l, i) => {
+      if (ls.findIndex((x) => same(x.item, l.item)) !== i) return;
+      const a = total(ls.filter((x) => same(x.item, l.item)).map((x) => num(x.quantity)));
+      const mine = ds.filter((d) => (d.item ? same(d.item, l.item) : true)); if (!mine.length) return;
+      const g = total(mine.map((d) => num(d.quantity)));
+      if (g !== a) add(`${l.item} : ${fmt(a)} achetés, ${fmt(g)} livrés d'après les notes. ${g < a ? `Il en manque ${fmt(a - g)}.` : `${fmt(g - a)} de trop.`}`, ...cells);
+    });
+    else if (got > asked) add(`${fmt(got)} livrés pour ${fmt(asked)} achetés.`, ...cells);
+  }
+  return out;
+}
+
+function delivery(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const ls = rows(f.lines), t = num(f.total_quantity);
+  if (prev) add(`Le bon ${f.number} est déjà enregistré : ne le validez pas deux fois.`, "number");
+  ls.forEach((l, i) => { const n = num(l.batches), per = num(l.per_batch), q = num(l.quantity);
+    if (n != null && per != null && q != null && n * per !== q) add(`${l.item} : ${fmt(n)} × ${fmt(per)} = ${fmt(n * per)} sacs, le bon dit ${fmt(q)}.`, `lines:${i}.batches`, `lines:${i}.per_batch`, `lines:${i}.quantity`); });
+  if (t != null && ls.length && total(ls.map((l) => num(l.quantity))) !== t) add(`Les lignes font ${fmt(total(ls.map((l) => num(l.quantity))))} sacs, le bon dit ${fmt(t)}.`, "total_quantity");
+  if (ls.length && !f.received_by) add("Personne n'a signé pour la réception.", "received_by");
+  return out;
+}
+
+function weighing(f: Fields, prev: Fields | null): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const a = num(f.weight_1_kg), b = num(f.weight_2_kg), n = num(f.net_kg), said = num(f.declared_kg);
+  if (prev) add(`Le ticket ${f.number} est déjà enregistré : ne le validez pas deux fois.`, "number");
+  // A ticket prints "0" when the truck was never weighed a second time: that is no weight at all.
+  if (!a || !b) add("Le camion n'a été pesé qu'une fois : ce ticket ne dit pas combien a été livré.", "net_kg");
+  else if (n != null && Math.abs(a - b) !== n) add(`${fmt(Math.max(a, b))} − ${fmt(Math.min(a, b))} = ${fmt(Math.abs(a - b))} kg, le ticket dit ${fmt(n)}.`, "net_kg");
+  if (n && said && n !== said) add(`${fmt(said)} kg déclarés, ${fmt(n)} kg pesés (${signed(n - said)}).`, "declared_kg");
+  return out;
+}
+
 export function sheetChecks(type: string, f: Fields, prev?: Fields | null): Problem[] {
   if (type === "daily_production_sheet") return layer(f, prev ?? null);
   if (type === "broiler_report") return broiler(f, prev ?? null);
   if (type === "feed_mill_report") return mill(f, prev ?? null);
+  if (type === "supplier_invoice") return invoice(f, prev ?? null);
+  if (type === "delivery_note") return delivery(f, prev ?? null);
+  if (type === "weighing_slip") return weighing(f, prev ?? null);
   return [];
 }

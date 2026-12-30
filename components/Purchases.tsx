@@ -5,10 +5,12 @@ import { supabase } from "@/lib/supabase";
 import type { Ctx } from "./Chats";
 import { useCanMoney } from "./useCan";
 import { invoicePdf } from "@/lib/invoicePdf";
+import { arrived, type Fields } from "@/lib/sheetChecks";
 
 type PLine = { item_id?: string | null; label: string; qty: number; unit_price: number; unit?: string; received?: number };
 type PO = { id: string; number: string | null; supplier_name: string; lines: PLine[]; total_fcfa: number; status: string; supplier_invoice_no: string | null; supplier_invoice_fcfa: number | null; paid_at: string | null; source_record_id: string | null; created_at: string };
 type Need = { id: string; item: string; qty: number; by: string; at: string };
+type Bill = { draft: string; f: Fields };
 type Party = { id: string; name: string };
 type Acc = { id: string; name: string };
 const STATUS: Record<string, string> = { draft: "À commander", ordered: "Commandée", partial: "Reçue en partie", received: "Reçue", cancelled: "Annulée" };
@@ -17,7 +19,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("fr-FR", { day: "2
 
 export default function Purchases({ ctx }: { ctx: Ctx }) {
   const can = useCanMoney(ctx);
-  const [pos, setPos] = useState<PO[]>([]); const [needs, setNeeds] = useState<Need[]>([]); const [sups, setSups] = useState<Party[]>([]); const [accs, setAccs] = useState<Acc[]>([]); const [payAcc, setPayAcc] = useState("");
+  const [pos, setPos] = useState<PO[]>([]); const [needs, setNeeds] = useState<Need[]>([]); const [bills, setBills] = useState<Bill[]>([]); const [sups, setSups] = useState<Party[]>([]); const [accs, setAccs] = useState<Acc[]>([]); const [payAcc, setPayAcc] = useState("");
   const [form, setForm] = useState<null | { source: string | null; supplier: string; name: string; lines: { label: string; qty: string; price: string }[] }>(null);
   const [recv, setRecv] = useState<Record<string, string[]>>({}); const [inv, setInv] = useState<Record<string, { no: string; amt: string }>>({});
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(""); const [logo, setLogo] = useState<string | null>(null);
@@ -33,14 +35,23 @@ export default function Purchases({ ctx }: { ctx: Ctx }) {
   }
 
   const load = useCallback(async () => {
-    const [{ data: p }, { data: s }, { data: rt }] = await Promise.all([
+    const [{ data: p }, { data: s }, { data: rt }, { data: bt }] = await Promise.all([
       supabase.from("purchase_order").select("id,number,supplier_name,lines,total_fcfa,status,supplier_invoice_no,supplier_invoice_fcfa,paid_at,source_record_id,created_at").eq("business_id", ctx.business_id).order("created_at", { ascending: false }).limit(40),
       supabase.from("party").select("id,name").eq("business_id", ctx.business_id).eq("kind", "supplier").eq("active", true).order("name"),
       supabase.from("record_type").select("id").eq("business_id", ctx.business_id).eq("name", "supply_request").limit(1),
+      supabase.from("record_type").select("id").eq("business_id", ctx.business_id).eq("name", "supplier_invoice").limit(1),
     ]);
     const { data: ac } = await supabase.from("money_account").select("id,name").eq("business_id", ctx.business_id).eq("active", true).order("name");
     setAccs((ac as Acc[]) ?? []); setPayAcc((cur) => cur || ((ac as Acc[])?.[0]?.id ?? ""));
     const list = (p as PO[]) ?? []; setPos(list); setSups((s as Party[]) ?? []);
+    // Invoices approved from a photo that are not in Achats yet: approved by someone who doesn't see the money, or refused by the server (P-042).
+    if (bt?.[0]) {
+      const [{ data: br }, { data: all }] = await Promise.all([
+        supabase.from("current_record").select("id,draft_id,fields").eq("business_id", ctx.business_id).eq("record_type_id", bt[0].id).order("occurred_at", { ascending: false }).limit(200),
+        supabase.from("purchase_order").select("source_record_id").eq("business_id", ctx.business_id).not("source_record_id", "is", null)]);
+      const in_ = new Set((all ?? []).map((x) => x.source_record_id));
+      setBills((br ?? []).filter((r) => r.draft_id && !in_.has(r.id)).map((r) => ({ draft: r.draft_id as string, f: r.fields as Fields })));
+    }
     if (rt?.[0]) {
       const since = new Date(Date.now() - 60 * 864e5).toISOString();
       const { data: cr } = await supabase.from("current_record").select("id,fields,occurred_at").eq("business_id", ctx.business_id).eq("record_type_id", rt[0].id).gte("occurred_at", since).order("occurred_at", { ascending: false });
@@ -72,6 +83,14 @@ export default function Purchases({ ctx }: { ctx: Ctx }) {
       {needs.slice(0, 10).map((d) => <div key={d.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderTop: "1px solid var(--line)" }}>
         <span>{d.qty} × {d.item}<div className="muted" style={{ fontSize: 12 }}>{d.by} · {day(d.at)}</div></span>
         <button style={{ minHeight: 36 }} onClick={() => startForm(d)}>Commander</button></div>)}</div>}
+    {can && bills.length > 0 && <div className="card"><h3 style={{ marginBottom: 2 }}>Factures à ajouter aux achats</h3>
+      <div className="muted" style={{ marginBottom: 6 }}>Validées à partir d&apos;une photo</div>
+      {bills.slice(0, 10).map((b) => { const came = arrived(b.f); const n = came.reduce((a, x) => a + x, 0); const post = (stock: boolean) => act(b.draft, () => supabase.rpc("post_supplier_invoice", { p_draft: b.draft, p_arrived: came, p_stock: stock }), "Facture ajoutée aux achats.");
+        return <div key={b.draft} style={{ padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+          <b>{String(b.f.supplier ?? "")}</b> <span className="muted">{[b.f.number, b.f.date].filter(Boolean).join(", ")}</span><div>{n0(Number(b.f.total_fcfa ?? 0))} FCFA</div>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+            <button className="primary" style={{ minHeight: 40 }} disabled={busy === b.draft} onClick={() => post(false)}>Ajouter</button>
+            {n > 0 && <button style={{ minHeight: 40 }} disabled={busy === b.draft} onClick={() => post(true)}>Ajouter, avec {n0(n)} sacs au stock</button>}</div></div>; })}</div>}
     {can && !form && <button className="primary big" style={{ marginBottom: 10 }} onClick={() => startForm()}>+ Nouvelle commande</button>}
     {form && <div className="card"><h3>Nouvelle commande</h3>
       {sups.length > 0 && <p><select value={form.supplier} onChange={(e) => setForm({ ...form, supplier: e.target.value })} style={{ width: "100%", minHeight: 46, borderRadius: 10, border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)", padding: "0 10px" }}>

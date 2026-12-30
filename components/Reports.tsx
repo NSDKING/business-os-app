@@ -7,10 +7,12 @@ import ConflictDrafts from "./ConflictDrafts";
 import Icon from "./Icon";
 import ReviewScreen, { type Report } from "./ReviewScreen";
 import type { Ctx } from "./Chats";
+import { useCanMoney } from "./useCan";
 
 type Rights = { all: boolean; types: Set<string>; byType: Map<string, string[]>; everyone: string[] };
 
 export default function Reports({ ctx, onFull }: { ctx: Ctx; onFull: (v: boolean) => void }) {
+  const canMoney = useCanMoney(ctx);
   const [adding, setAdding] = useState(false); const [drafts, setDrafts] = useState<Report[]>([]); const [loaded, setLoaded] = useState(false);
   const [rights, setRights] = useState<Rights>({ all: false, types: new Set(), byType: new Map(), everyone: [] });
   const [cur, setCur] = useState<{ d: Report; i: number; pos: number; total: number } | null>(null);
@@ -68,7 +70,7 @@ export default function Reports({ ctx, onFull }: { ctx: Ctx; onFull: (v: boolean
   }
   if (cur) return <ReviewScreen key={cur.d.id} d={cur.d} pos={cur.pos} total={cur.total} left={others.length} onBack={() => setCur(null)} onNext={next} onSaved={load}
     onReviewed={() => { reviewed.current.add(cur.d.id); setDrafts((x) => x.filter((y) => y.id !== cur.d.id)); }}
-    canApprove={rights.all || rights.types.has(cur.d.record_type_id)} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(cur.d.record_type_id) ?? [])])]} />;
+    canApprove={rights.all || rights.types.has(cur.d.record_type_id)} canMoney={canMoney} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(cur.d.record_type_id) ?? [])])]} />;
 
   return (<div className="body">
     <button className="primary big" onClick={() => setAdding(true)}>+ Ajouter une information</button>

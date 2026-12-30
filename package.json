@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "tsc tests/papers.test.ts --outDir node_modules/.tests --module commonjs --target es2022 --esModuleInterop --skipLibCheck --strict --types node && node node_modules/.tests/tests/papers.test.js"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.1",
