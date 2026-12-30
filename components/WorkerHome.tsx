@@ -6,13 +6,17 @@ import { supabase } from "@/lib/supabase";
 import { enqueue, flushQueue, readQueue } from "@/lib/queue";
 import { toPhoto, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
+import { shortName } from "@/lib/doubts";
+import type { Cash } from "./SiteCash";
 import type { Ctx } from "./Chats";
 
 type Group = { channel_id: string; name: string };
-type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "check" | "ok" | "no"; note?: string | null; reviewed?: string | null };
+export type Keeper = { onCheck: () => void; onCash: () => void; onStock: () => void };
+type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "mine" | "check" | "ok" | "no"; note?: string | null; reviewed?: string | null };
 const STATE: Record<Sent["state"], { t: string; c: string }> = {
   waiting: { t: "Pas encore parti : il partira avec le réseau", c: "var(--pending)" },
   reading: { t: "Bien reçu", c: "var(--muted)" },
+  mine: { t: "À vérifier par vous", c: "var(--pending)" },
   check: { t: "Le responsable doit vérifier", c: "var(--pending)" },
   ok: { t: "Vérifié ✓", c: "var(--primary)" },
   no: { t: "Refusé", c: "var(--error)" },
@@ -22,11 +26,24 @@ const tile: React.CSSProperties = { display: "flex", alignItems: "center", gap: 
 // The employee view of the demo is shown as Paul, with what he sent, so it is not empty (P-040).
 const SAMPLE = "Paul";
 
-export default function WorkerHome({ ctx, online, onMessages, onSettings, sample = false }: { ctx: Ctx; sample?: boolean; online: boolean; onMessages: () => void; onSettings: () => void }) {
+// Sends a photo to the person's usual group, from any simple screen.
+export async function sendPhoto(ctx: Ctx, f: File) {
+  const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
+  const gs = ((data as { channel_id: string; kind: string }[]) ?? []).filter((i) => i.kind === "group").map((g) => g.channel_id);
+  let saved = ""; try { saved = localStorage.getItem("bos.sendTo") ?? ""; } catch {}
+  const to = gs.includes(saved) ? saved : gs[0]; if (!to) throw new Error("no group");
+  enqueue({ id: crypto.randomUUID(), business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  if (navigator.onLine) await flushQueue();
+  window.dispatchEvent(new Event("bos-offline-change"));
+}
+
+export default function WorkerHome({ ctx, online, onMessages, onSettings, sample = false, keeper }: { ctx: Ctx; sample?: boolean; keeper?: Keeper; online: boolean; onMessages: () => void; onSettings: () => void }) {
   const [groups, setGroups] = useState<Group[]>([]); const [to, setTo] = useState("");
   const [done, setDone] = useState(""); const [err, setErr] = useState("");
   const [rec, setRec] = useState<number | null>(null); const r = useRef<Recording | null>(null); const timer = useRef<ReturnType<typeof setInterval> | null>(null);
   const [sent, setSent] = useState<Sent[]>([]); const [unread, setUnread] = useState(0);
+  // Somebody who also checks papers and keeps a cash box or the stock (P-045): the same page, with these jobs on top.
+  const [check, setCheck] = useState(0); const [cash, setCash] = useState<Cash["accounts"]>([]); const isKeeper = !!keeper;
 
   const loadSent = useCallback(async () => {
     const { data: ms } = await supabase.from("message").select("id,kind,sent_at").eq("business_id", ctx.business_id).or(sample ? `person_id.eq.${ctx.person_id},sender_label.eq.${SAMPLE}` : `person_id.eq.${ctx.person_id}`).in("kind", ["image", "audio"]).order("sent_at", { ascending: false }).limit(8);
@@ -35,17 +52,32 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     const dids = (src ?? []).map((s) => s.draft_id);
     const { data: ds } = dids.length ? await supabase.from("draft").select("id,status,review_note,reviewed_at,record_type_id").in("id", dids) : { data: [] };
     const { data: rts } = await supabase.from("record_type").select("id,label").eq("business_id", ctx.business_id);
+    const mine = new Set<string>(); let all = false;
+    if (isKeeper) {
+      const { data: me } = await supabase.from("member").select("id").eq("business_id", ctx.business_id).eq("person_id", ctx.person_id).limit(1);
+      const { data: g } = me?.[0] ? await supabase.from("role_grant").select("scope_record_type_id,scope_unit_id").eq("member_id", me[0].id).eq("permission", "approve").is("revoked_at", null) : { data: [] };
+      for (const x of g ?? []) { if (x.scope_record_type_id) mine.add(x.scope_record_type_id); else if (!x.scope_unit_id) all = true; }
+      const { data: ps } = await supabase.from("draft").select("record_type_id").eq("business_id", ctx.business_id).eq("status", "proposed");
+      setCheck((ps ?? []).filter((p) => all || mine.has(p.record_type_id)).length);
+      const { data: c } = await supabase.rpc("site_cash", { p_business: ctx.business_id }); setCash((c as Cash | null)?.accounts ?? []);
+    }
     const lab = new Map((rts ?? []).map((x) => [x.id, x.label]));
     const local: Sent[] = readQueue().filter((p) => p.kind === "image" || p.kind === "audio").map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: "waiting" }));
     const out: Sent[] = (ms ?? []).map((m) => {
       const s = (src ?? []).find((x) => x.message_id === m.id); const d = s && (ds ?? []).find((x) => x.id === s.draft_id);
       const base = m.kind === "image" ? "Photo" : "Message vocal";
       if (!d) return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: base, state: "reading" };
-      const state: Sent["state"] = d.status === "proposed" ? "check" : d.status === "rejected" ? "no" : "ok";
+      const state: Sent["state"] = d.status === "proposed" ? (all || mine.has(d.record_type_id) ? "mine" : "check") : d.status === "rejected" ? "no" : "ok";
       return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at };
     });
     setSent([...local, ...out.filter((o) => !local.some((l) => l.id === o.id))]);
-  }, [ctx.business_id, ctx.person_id, sample]);
+  }, [ctx.business_id, ctx.person_id, sample, isKeeper]);
+  // The AI takes a few seconds to read a photo: the paper shows up as soon as it is read.
+  useEffect(() => {
+    if (!isKeeper) return;
+    const sub = supabase.channel("home-" + ctx.business_id).on("postgres_changes", { event: "INSERT", schema: "public", table: "draft", filter: `business_id=eq.${ctx.business_id}` }, () => { setDone(""); loadSent(); }).subscribe();
+    return () => { supabase.removeChannel(sub); };
+  }, [isKeeper, ctx.business_id, loadSent]);
 
   useEffect(() => {
     supabase.rpc("chat_list", { p_business: ctx.business_id }).then(({ data }) => {
@@ -61,7 +93,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   async function send(kind: "image" | "audio", media: string, seconds?: number) {
     if (!to) return setErr("Aucun groupe pour envoyer. Demandez au responsable de vous ajouter.");
     enqueue({ id: crypto.randomUUID(), business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
-    setDone(online ? "Envoyé ✓  Le responsable va vérifier." : "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.");
+    setDone(online ? (keeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.") : "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.");
     if (online) await flushQueue();
     window.dispatchEvent(new Event("bos-offline-change")); await loadSent();
   }
@@ -82,7 +114,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
 
   return (<div className="body" style={{ paddingTop: 16 }}>
-    <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : ctx.name.split(" ")[0]}</h2>
+    <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : shortName(ctx.name)}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}
@@ -100,9 +132,15 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       <div style={{ fontSize: 32, fontWeight: 700, marginBottom: 16 }}>{Math.floor(rec / 60)}:{String(rec % 60).padStart(2, "0")}</div>
       <button className="primary" style={{ ...tile, justifyContent: "center", background: "var(--primary)", color: "#fff", border: 0 }} onClick={() => stopVoice(true)}><Icon name="send" size={32} />Terminé : envoyer</button>
       <button style={{ ...tile, justifyContent: "center", minHeight: 64, fontSize: 18 }} onClick={() => stopVoice(false)}><Icon name="close" size={28} />Annuler</button></div> : <>
+      {keeper && check > 0 && <button style={{ ...tile, background: "var(--primary)", color: "#fff", border: 0, minHeight: 104, fontSize: 24 }} onClick={keeper.onCheck}><Icon name="check" size={44} />
+        <span>À vérifier : {check}<div style={{ fontSize: 17, fontWeight: 400 }}>{check > 1 ? "Des papiers vous attendent" : "Un papier vous attend"}</div></span></button>}
       <label style={tile}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--primary)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="camera" size={34} /></span>
-        <span>Photo d&apos;une fiche<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>Fiche de production, de présence, bon…</div></span>
+        <span>{keeper ? "Photo d’un papier" : "Photo d’une fiche"}<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>{keeper ? "Bon, présence, pesée, cahier de caisse…" : "Fiche de production, de présence, bon…"}</div></span>
         <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { photo(e.target.files?.[0]); e.target.value = ""; }} /></label>
+      {keeper && cash.length > 0 && <button style={tile} onClick={keeper.onCash}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="money" size={34} /></span>
+        <span>Caisse<div className="muted" style={{ fontSize: 17, fontWeight: 600 }}>{cash.some((a) => a.started) ? `${Math.round(cash.reduce((t, a) => t + a.balance, 0)).toLocaleString("fr-FR")} F` : "À commencer"}</div></span></button>}
+      {keeper && <button style={tile} onClick={keeper.onStock}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="briefcase" size={34} /></span>
+        <span>Magasin<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>Ce qu’il y a en stock</div></span></button>}
       {recorderSupported() && <button style={tile} onClick={startVoice}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--primary)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="mic" size={34} /></span>
         <span>Message vocal<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>Dites ce qui s&apos;est passé</div></span></button>}
       <button style={tile} onClick={onMessages}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none", position: "relative" }}><Icon name="chat" size={34} />

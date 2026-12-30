@@ -4,7 +4,8 @@ import { supabase, type Channel, type Message } from "@/lib/supabase";
 import { enqueue, flushQueue, readQueue } from "@/lib/queue";
 import { flushActions, readActions, readConflicts, wipeLocalCopy, type Conflict } from "@/lib/offline";
 import ConflictDrafts from "@/components/ConflictDrafts";
-import WorkerHome from "@/components/WorkerHome";
+import WorkerHome, { sendPhoto } from "@/components/WorkerHome";
+import SiteCash from "@/components/SiteCash";
 import GlobalSearch, { type Jump } from "@/components/GlobalSearch";
 import Reports from "@/components/Reports";
 import Approvers from "@/components/Approvers";
@@ -48,7 +49,7 @@ export default function Home() {
   const [full, setFull] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [searching, setSearching] = useState(false); const [jump, setJump] = useState<Jump | null>(null); const [jumpN, setJumpN] = useState(0);
-  const [worker, setWorker] = useState<boolean | null>(null); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
+  const [worker, setWorker] = useState<boolean | null>(null); const [keeper, setKeeper] = useState(false); const [job, setJob] = useState<"" | "check" | "cash" | "stock">(""); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -67,8 +68,10 @@ export default function Home() {
       if (me?.length) {
         const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).eq("permission", "appoint").is("revoked_at", null).limit(1);
         setIsAdmin(!!g?.length);
-        const { data: mg } = await supabase.from("role_grant").select("permission").eq("member_id", me[0].id).in("permission", MAINTAIN).is("revoked_at", null);
-        setMoney(!!mg?.some((x) => MONEY.includes(x.permission)));
+        const { data: mg } = await supabase.from("role_grant").select("permission,scope_unit_id,scope_record_type_id").eq("member_id", me[0].id).in("permission", MAINTAIN).is("revoked_at", null);
+        setMoney(!!mg?.some((x) => MONEY.includes(x.permission) && !x.scope_unit_id));
+        // Papers of some kinds, one site's money: a job, not the whole business. They get the simple page (P-045).
+        setKeeper(!!mg?.length && mg.every((x) => x.scope_unit_id || x.scope_record_type_id));
         let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
         setWorker(preview || !mg?.length);
         setSample(preview && /d[ée]mo/i.test(names.get(m.business_id) ?? ""));
@@ -98,16 +101,21 @@ export default function Home() {
     { t: "home", label: "Accueil", icon: "home" }, { t: "messages", label: "Messages", icon: "chat" }, { t: "drafts", label: "À vérifier", icon: "clipboard" },
     ...(money ? [{ t: "documents" as const, label: "Factures", icon: "doc" as const }] : []), { t: "business", label: "Entreprise", icon: "briefcase" }];
   if (worker === null) return <div className="shell"><div className="body muted">Chargement…</div></div>;
-  if (worker) {
-    const back = <button className="big" style={{ margin: "8px 12px 0", width: "calc(100% - 24px)", boxSizing: "border-box", minHeight: 52, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }} onClick={() => { setHome(true); setFull(false); }}><Icon name="back" size={24} />Accueil</button>;
+  if (worker || keeper) {
+    const goHome = () => { setHome(true); setFull(false); setJob(""); };
+    const open = (j: "check" | "cash" | "stock") => { setJob(j); setHome(false); };
+    const back = <button className="big" style={{ margin: "8px 12px 0", width: "calc(100% - 24px)", boxSizing: "border-box", minHeight: 52, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }} onClick={goHome}><Icon name="back" size={24} />Accueil</button>;
     return (<div className="shell"><div className="main">
       {!online && <div className="offline">Pas de réseau · vos envois partiront tout seuls dès que le réseau revient{pendingN ? ` (${pendingN} en attente)` : ""}</div>}
       {online && pendingN > 0 && <div className="offline">Envoi en cours… ({pendingN})</div>}
       {home && <div style={{ padding: "8px 12px 0" }}><ConflictDrafts /></div>}
-      {home ? <WorkerHome sample={sample} ctx={ctx} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
-        {back}
-        {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
-        {tab === "settings" && <Settings ctx={ctx} />}
+      {home ? <WorkerHome sample={sample} ctx={ctx} keeper={keeper && !worker ? { onCheck: () => open("check"), onCash: () => open("cash"), onStock: () => open("stock") } : undefined} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
+        {!(job === "check" && full) && back}
+        {job === "check" ? <Reports ctx={ctx} onFull={setFull} simple onHome={goHome} />
+          : job === "cash" ? <SiteCash ctx={ctx} onPhoto={async (f) => { if (!f) return; try { await sendPhoto(ctx, f); goHome(); } catch { window.alert("La photo n’est pas partie. Réessayez depuis l’accueil."); } }} />
+          : job === "stock" ? <Stock ctx={ctx} /> : null}
+        {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
+        {!job && tab === "settings" && <Settings ctx={ctx} />}
 </>}
     </div></div>);
   }

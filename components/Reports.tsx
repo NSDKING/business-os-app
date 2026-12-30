@@ -11,12 +11,13 @@ import { useCanMoney } from "./useCan";
 
 type Rights = { all: boolean; types: Set<string>; byType: Map<string, string[]>; everyone: string[] };
 
-export default function Reports({ ctx, onFull }: { ctx: Ctx; onFull: (v: boolean) => void }) {
+// `simple` (P-045): no list and nothing to choose; the first paper this person can approve opens by itself, then the next one.
+export default function Reports({ ctx, onFull, simple = false, onHome }: { ctx: Ctx; onFull: (v: boolean) => void; simple?: boolean; onHome?: () => void }) {
   const canMoney = useCanMoney(ctx);
   const [adding, setAdding] = useState(false); const [drafts, setDrafts] = useState<Report[]>([]); const [loaded, setLoaded] = useState(false);
   const [rights, setRights] = useState<Rights>({ all: false, types: new Set(), byType: new Map(), everyone: [] });
   const [cur, setCur] = useState<{ d: Report; i: number; pos: number; total: number } | null>(null);
-  const reviewed = useRef(new Set<string>()); // answered here, even if the answer is still waiting for the network
+  const started = useRef(false); const reviewed = useRef(new Set<string>()); // answered here, even if the answer is still waiting for the network
 
   const load = useCallback(async () => {
     // who may approve what (set by the owner in Réglages)
@@ -49,9 +50,9 @@ export default function Reports({ ctx, onFull }: { ctx: Ctx; onFull: (v: boolean
       if (m) return { ...base, sender: m.sender_label, photo: m.kind === "image" ? m.attachment ?? undefined : undefined,
         ev: m.kind === "deleted" ? "Message supprimé depuis : vérifiez avant de valider." : m.text || (m.kind === "audio" ? "Message vocal" : "") };
       return { ...base, sender: d.entered_by ? nm.get(d.entered_by) : undefined, ev: d.model === "manual" ? "Saisi à la main : aucune photo ni message à comparer." : "" };
-    }).filter((d) => !reviewed.current.has(d.id)));
+    }).filter((d) => !reviewed.current.has(d.id) && (!simple || (gs ?? []).some((g) => g.member_id === mine && (g.scope_record_type_id ? g.scope_record_type_id === d.record_type_id : !g.scope_unit_id)))));
     setLoaded(true);
-  }, [ctx.business_id, ctx.person_id]);
+  }, [ctx.business_id, ctx.person_id, simple]);
   useEffect(() => {
     load();
     // New proposals appear as soon as the AI has read a message.
@@ -62,16 +63,23 @@ export default function Reports({ ctx, onFull }: { ctx: Ctx; onFull: (v: boolean
   }, [load, ctx.business_id]);
   useEffect(() => { onFull(!!cur); return () => onFull(false); }, [cur, onFull]);
 
+  useEffect(() => {
+    if (!simple || !loaded || cur || started.current) return;
+    started.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (drafts.length) setCur({ d: drafts[0], i: 0, pos: 1, total: drafts.length });
+  }, [simple, loaded, cur, drafts]);
   const others = cur ? drafts.filter((x) => x.id !== cur.d.id) : [];
   function next() {
     if (!cur || !others.length) return setCur(null);
     const d = others[cur.i] ?? others[0]; // the reviewed one has left the list, so its place holds the one after it
     setCur({ d, i: others.indexOf(d), pos: Math.min(cur.pos + 1, cur.total), total: cur.total });
   }
-  if (cur) return <ReviewScreen key={cur.d.id} d={cur.d} pos={cur.pos} total={cur.total} left={others.length} onBack={() => setCur(null)} onNext={next} onSaved={load}
+  if (cur) return <ReviewScreen key={cur.d.id} d={cur.d} pos={cur.pos} total={cur.total} left={others.length} simple={simple} onBack={() => (simple && onHome ? onHome() : setCur(null))} onNext={next} onSaved={load}
     onReviewed={() => { reviewed.current.add(cur.d.id); setDrafts((x) => x.filter((y) => y.id !== cur.d.id)); }}
     canApprove={rights.all || rights.types.has(cur.d.record_type_id)} canMoney={canMoney} approvers={[...new Set([...rights.everyone, ...(rights.byType.get(cur.d.record_type_id) ?? [])])]} />;
 
+  if (simple) return <div className="body easy">{loaded ? <div className="card"><h3>Tout est vérifié ✓</h3><p>Il n’y a rien à vérifier pour l’instant.</p></div> : <p className="muted">Chargement…</p>}</div>;
   return (<div className="body">
     <button className="primary big" onClick={() => setAdding(true)}>+ Ajouter une information</button>
     {adding && <AddSheet ctx={ctx} onClose={() => setAdding(false)} onDone={load} />}

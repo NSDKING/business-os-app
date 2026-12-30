@@ -6,7 +6,7 @@ import type { Ctx } from "./Chats";
 import { useCanMoney } from "./useCan";
 import { payslipPdf } from "@/lib/payslipPdf";
 
-type Emp = { id: string; name: string; role: string | null; monthly_salary_fcfa: number; alias: string | null };
+type Emp = { id: string; name: string; role: string | null; monthly_salary_fcfa: number; alias: string | null; unit_id: string | null };
 type Att = { employee_id: string; on_date: string; status: "present" | "absent" | "leave"; arrived: string | null; left_at: string | null };
 type Adv = { employee_id: string; amount_fcfa: number };
 type Slip = { id: string; employee_id: string; employee_name: string; month: string; number: string | null; base_fcfa: number; work_days: number; absent_days: number; absence_deduction_fcfa: number; advances_fcfa: number; bonus_fcfa: number; other_deduction_fcfa: number; net_fcfa: number; status: string; paid_at: string | null };
@@ -23,21 +23,23 @@ export default function Staff({ ctx }: { ctx: Ctx }) {
   const [date, setDate] = useState(iso(new Date())); const [monthBack, setMonthBack] = useState<0 | 1>(0);
   const [adding, setAdding] = useState(false); const [nw, setNw] = useState({ name: "", role: "", salary: "", alias: "" });
   const [open, setOpen] = useState(""); const [advAmt, setAdvAmt] = useState(""); const [bonus, setBonus] = useState<Record<string, string>>({}); const [other, setOther] = useState<Record<string, string>>({}); const [wdays, setWdays] = useState<Record<string, string>>({}); const [dedIn, setDedIn] = useState<Record<string, string>>({}); const [sal, setSal] = useState("");
+  const [units, setUnits] = useState<{ id: string; name: string }[]>([]);
   const [logo, setLogo] = useState<string | null>(null);
   const [msg, setMsg] = useState(""); const [busy, setBusy] = useState("");
   const now = new Date(); const mStart = new Date(now.getFullYear(), now.getMonth() - monthBack, 1); const mEnd = new Date(now.getFullYear(), now.getMonth() - monthBack + 1, 1);
   const monthLabel = mStart.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
 
   const load = useCallback(async () => {
-    const [{ data: e }, { data: a }, { data: ad }, { data: sl }, { data: ac }, { data: bz }] = await Promise.all([
-      supabase.from("employee").select("id,name,role,monthly_salary_fcfa,alias").eq("business_id", ctx.business_id).eq("active", true).order("name"),
+    const [{ data: e }, { data: a }, { data: ad }, { data: sl }, { data: ac }, { data: bz }, { data: us }] = await Promise.all([
+      supabase.from("employee").select("id,name,role,monthly_salary_fcfa,alias,unit_id").eq("business_id", ctx.business_id).eq("active", true).order("name"),
       supabase.from("attendance_day").select("employee_id,on_date,status,arrived,left_at").eq("business_id", ctx.business_id).gte("on_date", iso(new Date(now.getFullYear(), now.getMonth() - 1, 1))),
       supabase.from("staff_advance").select("employee_id,amount_fcfa").eq("business_id", ctx.business_id).is("payslip_id", null),
       supabase.from("payslip").select("*").eq("business_id", ctx.business_id).neq("status", "cancelled").order("month", { ascending: false }).limit(60),
       supabase.from("money_account").select("id,name").eq("business_id", ctx.business_id).eq("active", true).order("name"),
       supabase.from("business").select("logo").eq("id", ctx.business_id).single(),
+      supabase.from("unit").select("id,name").eq("business_id", ctx.business_id).order("name"),
     ]);
-    setEmps((e as Emp[]) ?? []); setAtt((a as Att[]) ?? []); setAdvs((ad as Adv[]) ?? []); setSlips((sl as Slip[]) ?? []); setAccs((ac as Acc[]) ?? []); setAcct((c) => c || (ac?.[0]?.id ?? "")); setLogo(bz?.logo ?? null);
+    setEmps((e as Emp[]) ?? []); setAtt((a as Att[]) ?? []); setAdvs((ad as Adv[]) ?? []); setSlips((sl as Slip[]) ?? []); setAccs((ac as Acc[]) ?? []); setAcct((c) => c || (ac?.[0]?.id ?? "")); setLogo(bz?.logo ?? null); setUnits(us ?? []);
   }, [ctx.business_id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { (async () => { if (can && navigator.onLine) await supabase.rpc("sync_attendance", { p_business: ctx.business_id }); await load(); })(); }, [can, ctx.business_id, load]);
 
@@ -75,6 +77,8 @@ export default function Staff({ ctx }: { ctx: Ctx }) {
         {open === e.id && <div style={{ marginTop: 8 }}>
           <div style={{ display: "flex", gap: 8 }}><input inputMode="numeric" style={{ flex: 1 }} value={sal} onChange={(x) => setSal(x.target.value)} />
             <button style={{ minHeight: 44 }} disabled={busy === e.id} onClick={() => act(e.id, () => supabase.rpc("update_employee", { p_id: e.id, p_salary: num(sal) || 0, p_role: null, p_active: null }), "Salaire mis à jour.")}>Salaire</button></div>
+          {units.length > 0 && <label className="muted" style={{ fontSize: 13, display: "block", marginTop: 8 }}>Site
+            <select style={sel} value={e.unit_id ?? ""} onChange={(x) => act(e.id, () => supabase.rpc("set_employee_site", { p_id: e.id, p_unit: x.target.value || null }), "Site enregistré.")}><option value="">Aucun site</option>{units.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select></label>}
           {accs.length > 0 ? <div style={{ marginTop: 8 }}><div className="muted" style={{ fontSize: 13 }}>Avance sur salaire · compte :</div><p style={{ margin: "4px 0" }}>{AccSelect}</p>
             <div style={{ display: "flex", gap: 8 }}><input inputMode="numeric" style={{ flex: 1 }} placeholder="Montant (FCFA)" value={advAmt} onChange={(x) => setAdvAmt(x.target.value)} />
               <button className="primary" style={{ minHeight: 44 }} disabled={busy === "adv" || !num(advAmt)} onClick={() => act("adv", () => supabase.rpc("record_advance", { p_business: ctx.business_id, p_employee: e.id, p_amount: num(advAmt), p_account: acct, p_note: null, p_date: null, p_id: crypto.randomUUID() }), "Avance enregistrée : elle sera retirée de la prochaine paie.").then(() => setAdvAmt(""))}>Donner</button></div></div>

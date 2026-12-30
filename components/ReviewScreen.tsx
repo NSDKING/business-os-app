@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { mediaUrl } from "@/lib/media";
 import { supabase, type Draft } from "@/lib/supabase";
 import { NUMBERED, SHEET_TYPES, arrived, dayOf, findPrevious, missingOn, sheetChecks, truckLoad, num as int } from "@/lib/sheetChecks";
-import { findDoubts, getCell, setCell as put, where, type Doubts } from "@/lib/doubts";
+import { findDoubts, getCell, setCell as put, shortName, where, type Doubts } from "@/lib/doubts";
 import PaymentLink from "./PaymentLink";
 import Icon from "./Icon";
 import CustomerPick, { CUSTOMER_KEYS, loadCustomers, knows } from "./CustomerPick";
@@ -39,14 +39,15 @@ const LABELS: Record<string, string> = {
   from: "De", to: "Vers", driver: "Chauffeur", received_by: "Reçu par", batches: "Mélanges", per_batch: "Sacs par mélange", total_quantity: "Total (sacs)",
   weighed_by: "Pont-bascule", weight_1_kg: "Pesée 1 (kg)", weight_2_kg: "Pesée 2 (kg)", net_kg: "Poids net (kg)", declared_kg: "Poids déclaré (kg)",
   // Attendance over several days and electricity bills (P-044)
+  label: "Pour quoi", in_fcfa: "Entré", out_fcfa: "Sorti", balance_fcfa: "Reste", opening_fcfa: "Au début (FCFA)", closing_fcfa: "À la fin (FCFA)",
   day: "Jour", arrived: "Arrivée", left: "Départ", work: "Travail",
   contract: "Contrat", meter: "Compteur", reading_date: "Relevé le", due_on: "À payer avant le", previous_index: "Ancien index", current_index: "Nouvel index", coef: "Coefficient", kwh: "kWh", rate_fcfa: "Prix du kWh (FCFA)", ht_fcfa: "Hors taxes (FCFA)", arrears_fcfa: "Impayés (FCFA)", month: "Mois",
   production_trays: "Production notée (alvéoles)", stock_trays: "Stock physique noté (alvéoles)",
 };
 const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)",
   materials: "Matières premières", feeds: "Aliment fabriqué (sacs de 50 kg)", recipes: "Recettes (kg pour 1 tonne)", stored: "Matières stockées à part", receipts: "Réception du jour", payments: "Versements", deliveries: "Livraisons notées", days: "Jours", history: "Mois d’avant" };
-const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status", "date", "method", "ref", "arrived", "left", "work", "month"]);
-const ORDER = ["day", "month", "kwh", "name", "arrived", "status", "material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "date", "item", "batches", "per_batch", "quantity", "unit_price", "total", "amount_fcfa", "method", "ref", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
+const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status", "date", "method", "ref", "arrived", "left", "work", "month", "label"]);
+const ORDER = ["label", "in_fcfa", "out_fcfa", "balance_fcfa", "day", "month", "kwh", "name", "arrived", "status", "material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "date", "item", "batches", "per_batch", "quantity", "unit_price", "total", "amount_fcfa", "method", "ref", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
   "feed_am_kg", "feed_pm_kg", "feed_d1_kg", "feed_d2_kg", "feed_fin_kg", "eggs_8h", "eggs_10h", "eggs_12h", "eggs_15h", "eggs_total", "eggs", "trays",
   "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment", "unit"];
 const label = (k: string) => LABELS[k] ?? k;
@@ -59,7 +60,7 @@ const show = (v: unknown) => (typeof v === "number" ? v.toLocaleString("fr-FR", 
 const toBox = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim()); return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""; };
 const fromBox = (v: string) => (v ? v.split("-").reverse().join("/") : null);
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs[xs.length - 1]}` : xs[0] ?? "");
-const first = (s?: string) => (s ?? "").trim().split(" ")[0];
+const first = (s?: string) => shortName(s ?? "");
 // "17/11/2026" → "17 novembre"
 const dayName = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim());
   return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : ""; };
@@ -127,6 +128,7 @@ function mainFacts(kind: string, f: Fields): [string, string][] {
     : kind === "delivery_note" ? [["Sacs livrés", int(f.total_quantity) ?? sum("lines", (r) => int(r.quantity))]]
     : kind === "weighing_slip" ? [["Poids net", int(f.net_kg) || null, "kg"]]
     : kind === "utility_bill" ? [["À payer", int(f.due_fcfa) ?? int(f.total_fcfa), "F"], ["Consommation", int(f.kwh), "kWh"]]
+    : kind === "cash_sheet" ? [["Au début", int(f.opening_fcfa), "F"], ["Entré", sum("rows", (r) => int(r.in_fcfa)), "F"], ["Sorti", sum("rows", (r) => int(r.out_fcfa)), "F"], ["Reste", int(f.closing_fcfa), "F"]]
     : kind === "attendance_sheet" ? (rows("days").length ? [["Jours", rows("days").length], ["Personnes", new Set(rows("rows").map((r) => String(r.name ?? "").trim().toLowerCase())).size], ["Absences", rows("rows").filter((r) => /^abs/i.test(String(r.status ?? ""))).length]]
       : [["Présents", int(f.present)], ["Absents", int(f.absent)]])
     : [["Œufs ramassés", int(f.total_eggs_written) ?? sum("rooms", (r) => int(r.eggs_total))], ["Alvéoles sorties", int(f.sorties_trays)], ["Morts", dead],
@@ -139,8 +141,8 @@ const NO_PHOTO = ["Il manque un chiffre", "Un chiffre est faux", "Déjà envoyé
 const TWICE = "Déjà enregistré";
 const OTHER = "Autre raison";
 
-export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onReviewed, onSaved, canApprove = true, canMoney = false, approvers = [] }: {
-  d: Report; pos: number; total: number; left: number; onBack: () => void; onNext: () => void; onReviewed: () => void; onSaved: () => void; canApprove?: boolean; canMoney?: boolean; approvers?: string[];
+export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onReviewed, onSaved, canApprove = true, canMoney = false, approvers = [], simple = false }: {
+  d: Report; pos: number; total: number; left: number; onBack: () => void; onNext: () => void; onReviewed: () => void; onSaved: () => void; canApprove?: boolean; canMoney?: boolean; approvers?: string[]; simple?: boolean;
 }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
   const [f, setF] = useState<Fields>(() => structuredClone(d.fields));
@@ -229,7 +231,12 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   }, [isTruck, d.business_id, d.id]);
   const load = useMemo(() => (isTruck && truck ? truckLoad(kind, f, truck.slips, truck.notes) : null), [isTruck, truck, kind, f]);
 
-  const todo = open + (undated && !twice ? 1 : 0) + (isBill && canMoney && billPaid === null && !twice ? 1 : 0);
+  // The cash book goes into a cash box (P-045): the only one this person sees, or the one they pick.
+  const isCash = kind === "cash_sheet"; const [boxes, setBoxes] = useState<{ id: string; name: string }[] | null>(null); const [box, setBox] = useState(""); const [cashSaid, setCashSaid] = useState("");
+  useEffect(() => { if (isCash) supabase.rpc("site_cash", { p_business: d.business_id }).then(({ data }) => setBoxes((data as { accounts: { id: string; name: string }[] } | null)?.accounts ?? null)); }, [isCash, d.business_id]);
+  const pickBox = isCash && !!boxes && boxes.length > 1;
+
+  const todo = open + (pickBox && !box ? 1 : 0) + (undated && !twice ? 1 : 0) + (isBill && canMoney && billPaid === null && !twice ? 1 : 0);
   const ready = !!doubts && todo === 0 && !twice;
   // An invoice goes to Achats when it is approved (P-042). Bags of an old invoice are used by now: they should not come back into the stock.
   const isInvoice = kind === "supplier_invoice";
@@ -266,6 +273,12 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       const { error: e2 } = await supabase.rpc("post_utility_bill", { p_draft: d.id, p_paid: !!billPaid });
       if (e2) setNotPosted(e2.message);
     }
+    if (!error && isCash) {
+      const { data: r, error: e2 } = await supabase.rpc("post_cash_sheet", { p_draft: d.id, p_account: box || null });
+      if (e2) setNotPosted(e2.message);
+      else if (r) { const { made, known } = r as { made: number; known: number };
+        setCashSaid(`${made} ligne${made > 1 ? "s ajoutées" : " ajoutée"} à la caisse.${known ? ` ${known} y ${known > 1 ? "étaient" : "était"} déjà.` : ""}`); }
+    }
     // The days go to Personnel at once; opening Personnel does it too, so a failure here loses nothing.
     if (!error && kind === "attendance_sheet") await supabase.rpc("sync_attendance", { p_business: d.business_id });
     setBusy(false);
@@ -289,12 +302,12 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   const title = d.rt ?? "Rapport"; const date = dayName(f.date);
   if (paid) return <div className="body"><PaymentLink businessId={d.business_id} paymentId={paid} customer={String(f.customer ?? "")} onDone={() => { setPaid(null); finish("approved"); }} /></div>;
   if (done) return (<>
-    <div className="body rv-done"><span className={"rv-mark" + (done === "refused" ? " no" : "")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
+    <div className={"body rv-done" + (simple ? " easy" : "")}><span className={"rv-mark" + (done === "refused" ? " no" : "")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
       <h1>{done === "approved" ? "C’est validé" : who ? `Renvoyé à ${who}` : "C’est refusé"}</h1>
-      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? (notPosted ? `Mais elle n’est pas entrée dans les achats : ${notPosted}.` : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : isBill ? "" : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : isBill ? (billPaid ? "Elle est dans les achats, notée payée. La caisse n’a pas changé." : "Elle est dans les achats, à payer.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
+      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? (notPosted ? (isCash ? `Mais les lignes ne sont pas dans la caisse : ${notPosted}.` : `Mais elle n’est pas entrée dans les achats : ${notPosted}.`) : isCash ? cashSaid || "Les lignes iront dans la caisse." : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : isBill ? "" : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : isBill ? (billPaid ? "Elle est dans les achats, notée payée. La caisse n’a pas changé." : "Elle est dans les achats, à payer.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
     <div className="rv-foot rv-col">
       {left > 0 && <button className="primary rv-main" onClick={onNext}>{left > 1 ? `Suivant (${left} restent)` : "Suivant (1 reste)"}</button>}
-      <button className={left > 0 ? "rv-link" : "primary rv-main"} onClick={onBack}>Retour à la liste</button></div></>);
+      <button className={left > 0 ? "rv-link" : "primary rv-main"} onClick={onBack}>{simple ? "Accueil" : "Retour à la liste"}</button></div></>);
 
   const scalars = Object.entries(f).filter(([, v]) => !Array.isArray(v) && (editing || filled(v)));
   const tables = Object.entries(f).filter(([, v]) => Array.isArray(v) && (v as unknown[]).every((x) => typeof x === "object")) as [string, Row[]][];
@@ -307,7 +320,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           : <b>{show(v)}</b>}
       </div>))}
     {tables.filter(([, rows]) => rows.length > 0).map(([k, rows]) => (
-      <div key={k} style={{ marginTop: 14 }}><b>{TABLE_TITLES[k] ?? label(k)}</b>
+      <div key={k} style={{ marginTop: 14 }}><b>{isCash && k === "rows" ? "Lignes du cahier" : TABLE_TITLES[k] ?? label(k)}</b>
         <Table rows={rows} editing={editing} bad={bad} field={k} onCell={(i, c, v, text) => editCell(k, i, c, v, text)} /></div>))}
   </>;
   const reasons = [...(twice || numbered ? [TWICE] : []), ...(d.photo ? WITH_PHOTO : NO_PHOTO), OTHER];
@@ -317,7 +330,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       <div className="rv-t"><h1>{title}</h1><div>{[date, who && `${date ? "envoyé" : "Envoyé"} par ${who}`, !date && d.when].filter(Boolean).join(", ")}</div></div>
       <span className="rv-pos">{pos} sur {total}</span></div>
 
-    <div className="body rv">
+    <div className={"body rv" + (simple ? " easy" : "")}>
       <div className="rv-src">
         {d.photo ? <Photo path={d.photo} /> : null}
         {d.ev ? <div className="rv-say">{d.ev}</div> : null}
@@ -341,10 +354,10 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           </section>; })}
 
         {sums.length > 0 && <section className="rv-q">
-          <h2>{sums.length > 1 ? `${sums.length} calculs ne tombent pas juste` : "Un calcul ne tombe pas juste"}</h2>
+          <h2>{!sums.some((t) => t.includes("=")) ? "Vérifiez ce point" : sums.length > 1 ? `${sums.length} calculs ne tombent pas juste` : "Un calcul ne tombe pas juste"}</h2>
           <ul>{sums.map((t) => <li key={t}>{t}</li>)}</ul>
-          <p>{d.photo ? "Comparez avec la photo." : "Vérifiez ces chiffres."} Si c’est bien écrit comme ça, vous pouvez garder la fiche.</p>
-          <div className="rv-two"><button className={sumsOpen ? "" : "on"} aria-pressed={!sumsOpen} onClick={() => setOkSums(sumsOpen ? sums.join("|") : "")}>C’est bien écrit</button>
+          <p>{d.photo ? "Comparez avec la photo." : "Vérifiez cette fiche."} Si c’est bien comme ça, vous pouvez la garder.</p>
+          <div className="rv-two"><button className={sumsOpen ? "" : "on"} aria-pressed={!sumsOpen} onClick={() => setOkSums(sumsOpen ? sums.join("|") : "")}>{sums.some((t) => t.includes("=")) ? "C’est bien écrit" : "C’est normal"}</button>
             <button onClick={() => { setEditing(true); setAll(true); setTimeout(() => document.getElementById("rv-all")?.scrollIntoView({ block: "start" }), 50); }}>Corriger</button></div></section>}
 
         {asks.length > 0 && <section className="rv-q"><h2>À vérifier</h2><ul>{asks.map((t) => <li key={t}>{t}</li>)}</ul>
@@ -355,6 +368,9 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           <p>{toStock ? "Ils viennent d’arriver." : "La facture est ancienne : ces sacs sont sans doute déjà utilisés."}</p>
           <div className="rv-two"><button className={toStock ? "on" : ""} aria-pressed={toStock} onClick={() => setStockPick(true)}>Oui</button>
             <button className={toStock ? "" : "on"} aria-pressed={!toStock} onClick={() => setStockPick(false)}>Non</button></div></section>}
+
+        {pickBox && doubts && <section className="rv-q rv-days"><h2>C’est le cahier de quelle caisse ?</h2>
+          <div className="rv-two one" style={{ marginTop: 10 }}>{boxes!.map((b) => <button key={b.id} className={box === b.id ? "on" : ""} aria-pressed={box === b.id} onClick={() => setBox(b.id)}>{b.name}</button>)}</div></section>}
 
         {isDays && doubts && !twice && <section className="rv-q rv-days">
           <h2>{undated ? "Quelle est la date de chaque jour ?" : "Dates de la feuille"}</h2>
@@ -390,7 +406,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           {(!isSheet || all || editing) && detail}
           {editing ? <button className="rv-link left" onClick={() => { setEditing(false); if (!isSheet) return; setAll(false); }}>Terminer la correction</button>
             : <button className="rv-link left" onClick={() => { setEditing(true); setAll(true); }}>Corriger un chiffre</button>}
-          {changed && canApprove && <button className="rv-link left" disabled={busy} onClick={saveEdit}>Enregistrer sans valider</button>}
+          {changed && canApprove && !simple && <button className="rv-link left" disabled={busy} onClick={saveEdit}>Enregistrer sans valider</button>}
         </section>
         {d.edited_at && <p className="muted">Déjà corrigé le {new Date(d.edited_at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</p>}
         {d.confidence != null && d.confidence < 0.7 && <p className="muted">La lecture était difficile : comparez bien tous les chiffres.</p>}

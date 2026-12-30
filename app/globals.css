@@ -301,3 +301,18 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
   .dv-main.both h2{display:block;margin:0 0 8px;font-size:17px;text-align:center}
   .dv-main.worker iframe,.dv-main.both iframe{border:1px solid var(--line);border-radius:22px;box-shadow:0 8px 30px rgba(16,24,19,.12)}
 }
+
+/* Simple screens for somebody who is not at ease with a phone (P-045): one thing per line, big letters, big buttons. */
+.easy{font-size:18px}
+.easy .rv-q h2{font-size:23px}.easy .rv-q p,.easy .rv-q li,.easy .rv-day{font-size:18px}.easy .rv-two button{min-height:72px;font-size:20px}.easy .rv-q[aria-label] .rv-two button{font-size:30px}
+.easy .rv-fact{font-size:19px}.easy .rv-link{font-size:18px;min-height:48px}.easy h3{font-size:21px}.easy input{font-size:18px;min-height:54px}
+.easy .rv-day{flex-wrap:wrap}.easy .rv-day input{width:100%}
+.ez-btn{display:flex;align-items:center;justify-content:center;gap:14px;width:100%;min-height:72px;margin:0 0 12px;border-radius:16px;border:1px solid var(--line);background:var(--surface);color:var(--text);font-size:20px;font-weight:600;cursor:pointer}
+.ez-btn.go{background:var(--primary);border-color:var(--primary);color:#fff}.ez-btn:disabled{opacity:.45}
+:root[data-theme=dark] .ez-btn.go,:root[data-theme=dark] .ez-pick.on{color:#0B1A13}
+.ez-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ez-cash b{display:block;font-size:38px;line-height:1.2;font-variant-numeric:tabular-nums}.ez-cash p{margin:4px 0 0}
+.easy .ez-amount{font-size:32px;font-weight:700;min-height:68px;text-align:right;margin-top:6px}
+.ez-pick{min-height:60px;border-radius:14px;border:2px solid var(--line);background:var(--surface);color:var(--text);font-size:18px;font-weight:600}
+.ez-pick.on{background:var(--primary);border-color:var(--primary);color:#fff}
+.ez-line{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-top:1px solid var(--line)}.ez-line span{min-width:0}.ez-line small{display:block;font-size:15px}.ez-line .rv-link{font-size:15px;min-height:32px;padding:0;display:inline}

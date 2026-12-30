@@ -63,6 +63,8 @@ function onlyFix(type: string, f: Fields, prev: Fields | null, group: Problem[],
   return found.length === 1 && !skip.has(found[0].cell) ? found[0] : null;
 }
 
+// "M. François" stays "M. François"; "Marc Ndi" becomes "Marc".
+export const shortName = (s: string) => { const w = s.trim().split(/\s+/); return /^(m|mr|mme|mlle|dr)\.?$/i.test(w[0]) && w[1] ? `${w[0]} ${w[1]}` : w[0]; };
 const numbers = (s: string) => (s.match(/\d[\d\u202f\u00a0 ]*\d|\d/g) ?? []).map((x) => Number(x.replace(/\D/g, "")));
 function cellsWith(f: Fields, v: number): string[] {
   const out: string[] = [];
@@ -112,6 +114,7 @@ export function where(f: Fields, id: string, label: (k: string) => string): { na
     : p.table === "materials" ? { n: String(r.material), l: `ligne ${r.material}` }
     : p.table === "feeds" ? { n: `Aliment ${r.feed}`, l: `tableau Aliment, ligne ${r.feed}` }
     : p.table === "recipes" ? { n: `Recette ${r.feed}`, l: `recette ${r.feed}` }
+    : p.table === "rows" && r.label ? { n: String(r.label), l: `ligne « ${r.label} »` }
     : p.table === "feed_stock" ? { n: `Aliment ${r.feed}`, l: `ligne ${r.feed}` } : { n: `Ligne ${p.i + 1}`, l: `ligne ${p.i + 1}` };
   return { name: `${row.n}, ${(SAID[p.col] ?? label(p.col)).toLowerCase()}`, look: `Sur la photo : ${row.l}, colonne « ${label(p.col)} »` };
 }

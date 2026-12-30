@@ -80,3 +80,12 @@ test("a truck's ticket against its notes", () => {
   assert.equal(truckLoad("weighing_slip", { ...slip, net_kg: 0 }, [], [note("1", 200)])!.gap, null);
   assert.equal(truckLoad("weighing_slip", { ...slip, vehicle: null }, [], []), null);
 });
+
+test("the cash book", () => {
+  const f: Fields = { date: "28/12/2026", opening_fcfa: 1000, rows: [{ label: "Vente", in_fcfa: 300, balance_fcfa: 1300 }, { label: "Transport", out_fcfa: 50, balance_fcfa: 1250 }], closing_fcfa: 1250 };
+  assert.deepEqual(said("cash_sheet", f), []);
+  assert.deepEqual(said("cash_sheet", { ...f, closing_fcfa: 1200 }), ["En tout, il devrait rester 1 250 F, le cahier dit 1 200."]);
+  const wrong = { ...f, rows: [{ label: "Vente", in_fcfa: 800, balance_fcfa: 1300 }, { label: "Transport", out_fcfa: 50, balance_fcfa: 1250 }] };
+  assert.deepEqual(findDoubts("cash_sheet", wrong, null, []).questions.map((q) => [q.cell, q.other]), [["rows:0.in_fcfa", 300]]);
+  assert.deepEqual(said("cash_sheet", { rows: [{ label: "x", out_fcfa: 5 }] }), []);
+});

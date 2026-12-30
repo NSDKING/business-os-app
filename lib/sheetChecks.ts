@@ -6,7 +6,7 @@ export type Fields = Record<string, unknown>;
 // cells: "rooms:3.eggs_total" for a table cell, "total_eggs_written" for a single value
 export type Problem = { text: string; cells: string[] };
 
-export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report", "supplier_invoice", "delivery_note", "weighing_slip", "utility_bill", "attendance_sheet"];
+export const SHEET_TYPES = ["daily_production_sheet", "broiler_report", "feed_mill_report", "supplier_invoice", "delivery_note", "weighing_slip", "utility_bill", "attendance_sheet", "cash_sheet"];
 // Papers that carry their own number (P-042). "Previous" is then the same paper, already saved: it must not count twice.
 export const NUMBERED = ["supplier_invoice", "delivery_note", "weighing_slip", "utility_bill"];
 // Feed bags on the farm's sheets weigh 50 kg (2 100 kg of layer feed = 42 bags on 18/11/2026).
@@ -420,6 +420,22 @@ function bill(f: Fields, prev: Fields | null): Problem[] {
   return out;
 }
 
+// The cash book (P-045): what was there, plus what came in, minus what went out, is what is left; line by line when the page says so.
+function cash(f: Fields): Problem[] {
+  const out: Problem[] = [];
+  const add: Add = (text, ...cells) => out.push({ text, cells });
+  const rs = rows(f.rows); let left = num(f.opening_fcfa), wrong = false;
+  rs.forEach((r, i) => {
+    const a = num(r.in_fcfa) ?? 0, b = num(r.out_fcfa) ?? 0, w = num(r.balance_fcfa);
+    if (left != null) { const calc = left + a - b;
+      if (w != null && w !== calc) { wrong = true; add(`${r.label ?? `Ligne ${i + 1}`} : ${fmt(left)}${a ? ` + ${fmt(a)}` : ""}${b ? ` − ${fmt(b)}` : ""} = ${fmt(calc)} F, le cahier dit ${fmt(w)}.`, `rows:${i}.${a ? "in_fcfa" : "out_fcfa"}`, `rows:${i}.balance_fcfa`); left = w; } else left = calc; }
+    else left = w;
+  });
+  const end = num(f.closing_fcfa);
+  if (end != null && left != null && end !== left && !(wrong && rs.some((r) => num(r.balance_fcfa) != null))) add(`En tout, il devrait rester ${fmt(left)} F, le cahier dit ${fmt(end)}.`, "closing_fcfa");
+  return out;
+}
+
 // The weighbridge ticket of a truck against the delivery notes of the same truck (P-044): same plate, a day apart at most.
 // One truck can carry several notes, or be weighed twice in a day, so both sides are added up.
 export const bagKg = (item: unknown) => { const m = /(\d{1,3})\s*kg\b/i.exec(String(item ?? "")); return m && Number(m[1]) > 0 ? Number(m[1]) : BAG_KG; };
@@ -449,5 +465,6 @@ export function sheetChecks(type: string, f: Fields, prev?: Fields | null): Prob
   if (type === "weighing_slip") return weighing(f, prev ?? null);
   if (type === "utility_bill") return bill(f, prev ?? null);
   if (type === "attendance_sheet") return presence(f, prev ?? null);
+  if (type === "cash_sheet") return cash(f);
   return [];
 }
