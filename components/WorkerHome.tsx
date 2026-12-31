@@ -3,7 +3,7 @@
 // Big buttons with pictures and plain words: take a photo of a sheet, send a voice note, read messages, see what happened to what I sent.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { enqueue, flushQueue, readQueue } from "@/lib/queue";
+import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, readQueue } from "@/lib/queue";
 import { toPhoto, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
 import { shortName } from "@/lib/doubts";
@@ -11,6 +11,7 @@ import type { Cash } from "./SiteCash";
 import type { Ctx } from "./Chats";
 
 type Group = { channel_id: string; name: string };
+type ChatItem = { channel_id: string; kind: string; name: string; unread: number };
 export type Keeper = { onCheck: () => void; onCash: () => void; onStock: () => void };
 type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "mine" | "check" | "ok" | "no"; note?: string | null; reviewed?: string | null };
 const STATE: Record<Sent["state"], { t: string; c: string }> = {
@@ -26,15 +27,22 @@ const tile: React.CSSProperties = { display: "flex", alignItems: "center", gap: 
 // The employee view of the demo is shown as Paul, with what he sent, so it is not empty (P-040).
 const SAMPLE = "Paul";
 
+function savedGroup() {
+  try { return localStorage.getItem("bos.sendTo") ?? ""; } catch { return ""; }
+}
+
 // Sends a photo to the person's usual group, from any simple screen.
-export async function sendPhoto(ctx: Ctx, f: File) {
+export async function sendPhoto(ctx: Ctx, f: File): Promise<"sent" | "queued"> {
   const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
-  const gs = ((data as { channel_id: string; kind: string }[]) ?? []).filter((i) => i.kind === "group").map((g) => g.channel_id);
-  let saved = ""; try { saved = localStorage.getItem("bos.sendTo") ?? ""; } catch {}
+  const gs = ((data as ChatItem[] | null) ?? []).filter((i) => i.kind === "group").map((g) => g.channel_id);
+  const saved = savedGroup();
   const to = gs.includes(saved) ? saved : gs[0]; if (!to) throw new Error("no group");
-  enqueue({ id: crypto.randomUUID(), business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  const id = crypto.randomUUID();
+  const kept = enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  if (!kept) throw new Error("not kept");
   if (navigator.onLine) await flushQueue();
   window.dispatchEvent(new Event("bos-offline-change"));
+  return readQueue().some((p) => p.id === id) ? "queued" : "sent";
 }
 
 export default function WorkerHome({ ctx, online, onMessages, onSettings, sample = false, keeper }: { ctx: Ctx; sample?: boolean; keeper?: Keeper; online: boolean; onMessages: () => void; onSettings: () => void }) {
@@ -58,11 +66,12 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       const { data: g } = me?.[0] ? await supabase.from("role_grant").select("scope_record_type_id,scope_unit_id").eq("member_id", me[0].id).eq("permission", "approve").is("revoked_at", null) : { data: [] };
       for (const x of g ?? []) { if (x.scope_record_type_id) mine.add(x.scope_record_type_id); else if (!x.scope_unit_id) all = true; }
       const { data: ps } = await supabase.from("draft").select("record_type_id").eq("business_id", ctx.business_id).eq("status", "proposed");
-      setCheck((ps ?? []).filter((p) => all || mine.has(p.record_type_id)).length);
-      const { data: c } = await supabase.rpc("site_cash", { p_business: ctx.business_id }); setCash((c as Cash | null)?.accounts ?? []);
+      if (ps) setCheck(ps.filter((p) => all || mine.has(p.record_type_id)).length);
+      const { data: c } = await supabase.rpc("site_cash", { p_business: ctx.business_id });
+      if (c) setCash((c as Cash).accounts ?? []);
     }
     const lab = new Map((rts ?? []).map((x) => [x.id, x.label]));
-    const local: Sent[] = readQueue().filter((p) => p.kind === "image" || p.kind === "audio").map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: "waiting" }));
+    const local: Sent[] = readQueue().filter((p) => p.business_id === ctx.business_id && (p.kind === "image" || p.kind === "audio")).map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: "waiting" }));
     const out: Sent[] = (ms ?? []).map((m) => {
       const s = (src ?? []).find((x) => x.message_id === m.id); const d = s && (ds ?? []).find((x) => x.id === s.draft_id);
       const base = m.kind === "image" ? "Photo" : "Message vocal";
@@ -79,22 +88,58 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     return () => { supabase.removeChannel(sub); };
   }, [isKeeper, ctx.business_id, loadSent]);
 
+  const loadGroups = useCallback(async () => {
+    const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
+    if (!data) return;
+    const items = data as ChatItem[];
+    const gs = items.filter((i) => i.kind === "group").map((i) => ({ channel_id: i.channel_id, name: i.name }));
+    setGroups(gs); setUnread(items.reduce((t, i) => t + (i.unread || 0), 0));
+    const saved = savedGroup();
+    setTo((prev) => gs.find((g) => g.channel_id === saved)?.channel_id ?? gs.find((g) => g.channel_id === prev)?.channel_id ?? gs[0]?.channel_id ?? "");
+  }, [ctx.business_id]);
+
   useEffect(() => {
-    supabase.rpc("chat_list", { p_business: ctx.business_id }).then(({ data }) => {
-      const items = (data as { channel_id: string; kind: string; name: string; unread: number }[]) ?? [];
-      const gs = items.filter((i) => i.kind === "group").map((i) => ({ channel_id: i.channel_id, name: i.name }));
-      setGroups(gs); setUnread(items.reduce((t, i) => t + (i.unread || 0), 0));
-      let saved = ""; try { saved = localStorage.getItem("bos.sendTo") ?? ""; } catch {}
-      setTo(gs.find((g) => g.channel_id === saved)?.channel_id ?? gs[0]?.channel_id ?? "");
-    });
+    loadGroups();
     loadSent();
-  }, [ctx.business_id, loadSent]);
+  }, [loadGroups, loadSent]);
+
+  const prevOnline = useRef(online);
+  useEffect(() => {
+    if (online && !prevOnline.current) { loadGroups(); loadSent(); }
+    prevOnline.current = online;
+  }, [online, loadGroups, loadSent]);
+
+  useEffect(() => {
+    const onFlushed = () => {
+      setDone((d) => d.startsWith("Gardé") ? (isKeeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.") : d);
+      loadSent();
+      loadGroups();
+    };
+    window.addEventListener(QUEUE_FLUSHED_EVENT, onFlushed);
+    return () => window.removeEventListener(QUEUE_FLUSHED_EVENT, onFlushed);
+  }, [isKeeper, loadSent, loadGroups]);
 
   async function send(kind: "image" | "audio", media: string, seconds?: number) {
-    if (!to) return setErr("Aucun groupe pour envoyer. Demandez au responsable de vous ajouter.");
-    enqueue({ id: crypto.randomUUID(), business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
-    setDone(online ? (keeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.") : "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.");
-    if (online) await flushQueue();
+    let dest = to;
+    if (!dest) {
+      const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
+      const gs = ((data as ChatItem[] | null) ?? []).filter((i) => i.kind === "group").map((g) => g.channel_id);
+      const saved = savedGroup();
+      dest = gs.includes(saved) ? saved : (gs[0] ?? "");
+      if (dest) setTo(dest);
+    }
+    if (!dest) return setErr("Aucun groupe pour envoyer. Demandez au responsable de vous ajouter.");
+    const id = crypto.randomUUID();
+    const kept = enqueue({ id, business_id: ctx.business_id, channel_id: dest, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
+    if (!kept) return setErr("Le téléphone est plein : l'envoi n'a pas pu être gardé. Réessayez avec du réseau.");
+    const tryNow = online && (typeof navigator === "undefined" || navigator.onLine);
+    const offlineMsg = "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.";
+    const onlineMsg = keeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.";
+    setDone(tryNow ? onlineMsg : offlineMsg);
+    if (tryNow) {
+      await flushQueue();
+      if (readQueue().some((p) => p.id === id)) setDone(offlineMsg);
+    }
     window.dispatchEvent(new Event("bos-offline-change")); await loadSent();
   }
   async function photo(f?: File) { if (!f) return; setErr(""); setDone(""); try { await send("image", await toPhoto(f)); } catch { setErr("La photo n'a pas pu être lue. Réessayez."); } }

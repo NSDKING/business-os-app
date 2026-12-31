@@ -112,7 +112,7 @@ export default function Home() {
       {home ? <WorkerHome sample={sample} ctx={ctx} keeper={keeper && !worker ? { onCheck: () => open("check"), onCash: () => open("cash"), onStock: () => open("stock") } : undefined} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
         {!(job === "check" && full) && back}
         {job === "check" ? <Reports ctx={ctx} onFull={setFull} simple onHome={goHome} />
-          : job === "cash" ? <SiteCash ctx={ctx} onPhoto={async (f) => { if (!f) return; try { await sendPhoto(ctx, f); goHome(); } catch { window.alert("La photo n’est pas partie. Réessayez depuis l’accueil."); } }} />
+          : job === "cash" ? <SiteCash ctx={ctx} onPhoto={(f) => sendPhoto(ctx, f)} />
           : job === "stock" ? <Stock ctx={ctx} /> : null}
         {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
         {!job && tab === "settings" && <Settings ctx={ctx} />}

@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { arrived, findPrevious, missingOn, sheetChecks, truckLoad, type Fields } from "../lib/sheetChecks";
 import { findDoubts } from "../lib/doubts";
+import "./offline.test";
+import "./pendingCash.test";
 
 const S = "FOURNISSEUR SA";
 const line = (item: string, quantity: number, unit_price: number, total = quantity * unit_price) => ({ item, quantity, unit_price, total });
