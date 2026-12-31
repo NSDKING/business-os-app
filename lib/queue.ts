@@ -10,6 +10,7 @@ export type Pending = {
   kind?: "text" | "image" | "audio"; media?: string; seconds?: number; // media = the file as a data URL until it is sent
 };
 const KEY = "bos.queue.v1";
+export const QUEUE_FLUSHED_EVENT = "bos-queue-flushed";
 
 export function readQueue(): Pending[] {
   try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; }
@@ -44,6 +45,12 @@ export async function flushQueue(): Promise<string[]> {
     }
     else break; // stop at the first failure and keep order
   }
-  if (sent.length) writeQueue(readQueue().filter((p) => !sent.includes(p.id)));
+  if (sent.length) {
+    writeQueue(readQueue().filter((p) => !sent.includes(p.id)));
+    try {
+      window.dispatchEvent(new CustomEvent(QUEUE_FLUSHED_EVENT, { detail: sent }));
+      window.dispatchEvent(new Event("bos-offline-change"));
+    } catch {}
+  }
   return sent;
 }

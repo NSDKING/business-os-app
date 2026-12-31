@@ -14,11 +14,26 @@ const OUT = ["Salaire", "Transport", "Réparation", "Achat"], IN = ["Vente", "Ar
 
 export default function SiteCash({ ctx, onPhoto }: { ctx: Ctx; onPhoto: (f?: File) => void }) {
   const [c, setC] = useState<Cash | null>(null); const [form, setForm] = useState<"" | "in" | "out">(""); const [amount, setAmount] = useState(""); const [what, setWhat] = useState("");
-  const [box, setBox] = useState(""); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [bad, setBad] = useState(false);
-  const load = useCallback(async () => { const { data } = await supabase.rpc("site_cash", { p_business: ctx.business_id }); if (data) setC(data as Cash); }, [ctx.business_id]);
+  const [box, setBox] = useState(""); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState(""); const [bad, setBad] = useState(false); const [loadErr, setLoadErr] = useState(false);
+  const load = useCallback(async () => {
+    try {
+      const { data } = await supabase.rpc("site_cash", { p_business: ctx.business_id });
+      if (data) { setC(data as Cash); setLoadErr(false); }
+      else setLoadErr(true);
+    } catch { setLoadErr(true); }
+  }, [ctx.business_id]);
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { load(); }, [load]);
-  if (!c) return <div className="body easy muted">Chargement…</div>;
+  useEffect(() => {
+    const reload = () => { load(); };
+    const onChange = () => { if (navigator.onLine) load(); };
+    window.addEventListener("online", reload);
+    window.addEventListener("bos-offline-change", onChange);
+    return () => { window.removeEventListener("online", reload); window.removeEventListener("bos-offline-change", onChange); };
+  }, [load]);
+  if (!c) return loadErr
+    ? <div className="body easy"><div className="card"><h3>Caisse</h3><p>Pas de réseau : ouvrez la caisse une fois avec du réseau pour la voir hors ligne.</p></div></div>
+    : <div className="body easy muted">Chargement…</div>;
   if (!c.accounts.length) return <div className="body easy"><div className="card"><h3>Caisse</h3><p>La caisse n’est pas encore ouverte. Demandez au patron.</p></div></div>;
   const acc = c.accounts.find((a) => a.id === box) ?? c.accounts[0]; const v = Number(amount.replace(/\D/g, ""));
   async function save() {

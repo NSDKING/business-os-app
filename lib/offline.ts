@@ -5,7 +5,7 @@
 //   it goes to a list of conflicts that the person is told about.
 // - Not queued: sign-in, the AI functions, file uploads, demo/business creation, and chat messages (they have their own queue).
 const ACTIONS = "bos.actions.v1", CONFLICTS = "bos.conflicts.v1", CACHE = "bos-read-v1";
-const READ_RPC = new Set(["stock_levels", "money_summary", "customer_balances", "inventory_summary", "message_receipts", "private_chat_messages", "private_access_history", "customer_file", "unpaid_customers", "due_followups", "farm_status", "owner_money", "owner_dashboard"]);
+const READ_RPC = new Set(["chat_list", "site_cash", "stock_levels", "money_summary", "customer_balances", "inventory_summary", "message_receipts", "private_chat_messages", "private_access_history", "customer_file", "unpaid_customers", "due_followups", "farm_status", "owner_money", "owner_dashboard"]);
 const NEVER_QUEUE_RPC = new Set(["enter_demo", "create_business", "request_private_access", "customer_thread", "customer_message", "save_push_subscription", "remove_push_subscription"]);
 
 export type Action = { id: string; at: string; name: string; method: string; url: string; headers: [string, string][]; body: string | null };
@@ -56,15 +56,27 @@ export async function offlineFetch(input: RequestInfo | URL, init?: RequestInit)
     let res: Response;
     if (isRead) {
       const ac = new AbortController(); const timer = setTimeout(() => ac.abort(), 8000);
-      try { res = await fetch(new Request(req.clone(), { signal: ac.signal })); } finally { clearTimeout(timer); }
+      const onAbort = () => ac.abort(req.signal.reason);
+      if (req.signal) {
+        if (req.signal.aborted) ac.abort(req.signal.reason);
+        else req.signal.addEventListener("abort", onAbort, { once: true });
+      }
+      try {
+        res = await fetch(url, { method, headers: req.headers, body: method === "GET" || method === "HEAD" ? undefined : body, signal: ac.signal });
+      } finally {
+        clearTimeout(timer);
+        req.signal?.removeEventListener("abort", onAbort);
+      }
     } else res = await fetch(req.clone());
-    if (isRead && res.ok && typeof caches !== "undefined") { try { (await caches.open(CACHE)).put(cacheKey, res.clone()); } catch {} }
+    if (isRead && res.ok && typeof caches !== "undefined") { try { await (await caches.open(CACHE)).put(cacheKey, res.clone()); } catch {} }
     return res;
   } catch (e) {
     // fetch only throws when the network is unreachable
     if (isRead && typeof caches !== "undefined") {
-      const hit = await (await caches.open(CACHE)).match(cacheKey);
-      if (hit) return hit;
+      try {
+        const hit = await (await caches.open(CACHE)).match(cacheKey);
+        if (hit) return hit.clone();
+      } catch {}
     }
     if (isWrite) {
       const headers: [string, string][] = []; req.headers.forEach((v, k) => { if (k.toLowerCase() !== "authorization") headers.push([k, v]); });
