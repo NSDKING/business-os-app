@@ -18,7 +18,8 @@ export function readQueue(): Pending[] {
 function writeQueue(q: Pending[]) {
   try { localStorage.setItem(KEY, JSON.stringify(q)); } catch {}
 }
-export function enqueue(p: Pending) { writeQueue([...readQueue(), p]); }
+// False when the phone could not keep it (its storage is full): the screen must say so.
+export function enqueue(p: Pending): boolean { writeQueue([...readQueue(), p]); return readQueue().some((x) => x.id === p.id); }
 
 export async function flushQueue(): Promise<string[]> {
   const sent: string[] = [];

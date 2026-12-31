@@ -32,14 +32,17 @@ function savedGroup() {
 }
 
 // Sends a photo to the person's usual group, from any simple screen.
-export async function sendPhoto(ctx: Ctx, f: File) {
+export async function sendPhoto(ctx: Ctx, f: File): Promise<"sent" | "queued"> {
   const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
   const gs = ((data as ChatItem[] | null) ?? []).filter((i) => i.kind === "group").map((g) => g.channel_id);
   const saved = savedGroup();
   const to = gs.includes(saved) ? saved : gs[0]; if (!to) throw new Error("no group");
-  enqueue({ id: crypto.randomUUID(), business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  const id = crypto.randomUUID();
+  const kept = enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  if (!kept) throw new Error("not kept");
   if (navigator.onLine) await flushQueue();
   window.dispatchEvent(new Event("bos-offline-change"));
+  return readQueue().some((p) => p.id === id) ? "queued" : "sent";
 }
 
 export default function WorkerHome({ ctx, online, onMessages, onSettings, sample = false, keeper }: { ctx: Ctx; sample?: boolean; keeper?: Keeper; online: boolean; onMessages: () => void; onSettings: () => void }) {
@@ -127,14 +130,15 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     }
     if (!dest) return setErr("Aucun groupe pour envoyer. Demandez au responsable de vous ajouter.");
     const id = crypto.randomUUID();
-    enqueue({ id, business_id: ctx.business_id, channel_id: dest, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
+    const kept = enqueue({ id, business_id: ctx.business_id, channel_id: dest, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
+    if (!kept) return setErr("Le téléphone est plein : l'envoi n'a pas pu être gardé. Réessayez avec du réseau.");
     const tryNow = online && (typeof navigator === "undefined" || navigator.onLine);
     const offlineMsg = "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.";
     const onlineMsg = keeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.";
     setDone(tryNow ? onlineMsg : offlineMsg);
     if (tryNow) {
-      const flushed = await flushQueue();
-      if (!flushed.includes(id) && readQueue().some((p) => p.id === id)) setDone(offlineMsg);
+      await flushQueue();
+      if (readQueue().some((p) => p.id === id)) setDone(offlineMsg);
     }
     window.dispatchEvent(new Event("bos-offline-change")); await loadSent();
   }
