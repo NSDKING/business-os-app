@@ -24,6 +24,7 @@ const Wait = () => <div className="body muted">Chargement…</div>;
 const SiteCash = dynamic(() => import("@/components/SiteCash"), { loading: Wait });
 const GlobalSearch = dynamic(() => import("@/components/GlobalSearch"), { loading: Wait });
 const Reports = dynamic(() => import("@/components/Reports"), { loading: Wait });
+const DoneReports = dynamic(() => import("@/components/DoneReports"), { loading: Wait });
 const Approvers = dynamic(() => import("@/components/Approvers"), { loading: Wait });
 const MoneyViewers = dynamic(() => import("@/components/MoneyViewers"), { loading: Wait });
 const Compliance = dynamic(() => import("@/components/Compliance"), { loading: Wait });
@@ -59,7 +60,7 @@ export default function Home() {
   const [full, setFull] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [searching, setSearching] = useState(false); const [jump, setJump] = useState<Jump | null>(null); const [jumpN, setJumpN] = useState(0);
-  const [worker, setWorker] = useState<boolean | null>(null); const [keeper, setKeeper] = useState(false); const [job, setJob] = useState<"" | "check" | "cash" | "stock">(""); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
+  const [worker, setWorker] = useState<boolean | null>(null); const [keeper, setKeeper] = useState(false); const [job, setJob] = useState<"" | "check" | "cash" | "stock" | "done">(""); const [doneId, setDoneId] = useState(""); const [showDone, setShowDone] = useState(false); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
 
   useEffect(() => {
     let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
@@ -145,17 +146,17 @@ export default function Home() {
   if (worker === null) return <div className="shell"><div className="body muted">Chargement…</div></div>;
   if (worker || keeper) {
     const goHome = () => { setHome(true); setFull(false); setJob(""); };
-    const open = (j: "check" | "cash" | "stock") => { setJob(j); setHome(false); };
+    const open = (j: "check" | "cash" | "stock" | "done") => { setJob(j); setHome(false); };
     const back = <button className="big" style={{ margin: "8px 12px 0", width: "calc(100% - 24px)", boxSizing: "border-box", minHeight: 52, fontSize: 18, display: "flex", alignItems: "center", gap: 8 }} onClick={goHome}><Icon name="back" size={24} />Accueil</button>;
     return (<div className="shell"><div className="main">
       {!online && <div className="offline">Pas de réseau · vos envois partiront tout seuls dès que le réseau revient{pendingN ? ` (${pendingN} en attente)` : ""}</div>}
       {online && pendingN > 0 && <div className="offline">Envoi en cours… ({pendingN})</div>}
       {home && <div style={{ padding: "8px 12px 0" }}><ConflictDrafts /></div>}
-      {home ? <WorkerHome sample={sample} ctx={ctx} keeper={keeper && !worker ? { onCheck: () => open("check"), onCash: () => open("cash"), onStock: () => open("stock") } : undefined} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
-        {!(job === "check" && full) && back}
+      {home ? <WorkerHome sample={sample} ctx={ctx} keeper={keeper && !worker ? { onCheck: () => open("check"), onCash: () => open("cash"), onStock: () => open("stock"), onDone: (x) => { setDoneId(x ?? ""); open("done"); } } : undefined} online={online} onMessages={() => { setHome(false); setTab("messages"); }} onSettings={() => { setHome(false); setTab("settings"); }} /> : <>
+        {!((job === "check" || job === "done") && full) && back}
         {job === "check" ? <Reports ctx={ctx} onFull={setFull} simple onHome={goHome} />
           : job === "cash" ? <SiteCash ctx={ctx} onPhoto={(f) => sendPhoto(ctx, f)} />
-          : job === "stock" ? <Stock ctx={ctx} /> : null}
+          : job === "stock" ? <Stock ctx={ctx} /> : job === "done" ? <DoneReports ctx={ctx} onFull={setFull} start={doneId} onHome={goHome} /> : null}
         {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(waitingCount())} onFull={setFull} full={full} gear={null} jump={told} simple />}
         {!job && tab === "settings" && <Settings ctx={ctx} simple />}
 </>}
@@ -182,7 +183,8 @@ export default function Home() {
         {conflicts.map((c) => <div key={c.id} className="muted" style={{ fontSize: 13 }}>{c.name} · {new Date(c.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} : {c.reason}. </div>)}
         <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Détails et choix (refaire ou abandonner) dans l'onglet À vérifier.</div></div>}
       {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(waitingCount())} onFull={setFull} full={full} gear={gear} jump={jump?.to === "message" ? jump : told} />}
-      {tab === "drafts" && <Reports ctx={ctx} onFull={setFull} />}
+      {tab === "drafts" && !showDone && <Reports ctx={ctx} onFull={setFull} onDone={() => setShowDone(true)} />}
+      {tab === "drafts" && showDone && <>{!full && <button style={{ margin: "12px 12px 0", alignSelf: "flex-start", minHeight: 44 }} onClick={() => setShowDone(false)}>← À vérifier</button>}<DoneReports ctx={ctx} onFull={setFull} /></>}
       {tab === "documents" && <Invoices key={"i" + jumpN} ctx={ctx} openId={jump?.to === "invoice" ? jump.id : undefined} />}
       {tab === "business" && <BusinessArea key={"b" + jumpN} money={money} ctx={ctx} jump={jump} start={bizStart} />}
       {searching && <GlobalSearch businessId={ctx.business_id} onClose={() => setSearching(false)} onJump={doJump} />}

@@ -1,9 +1,11 @@
 "use client";
 // One report to approve (P-039): what was sent first, then only the doubtful figures as questions, then the main totals.
 // The whole sheet is one tap away. "Tout est bon" waits until every doubt is settled; a refusal says why.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { mediaUrl } from "@/lib/media";
-import { supabase, type Draft } from "@/lib/supabase";
+import { supabase } from "@/lib/supabase";
+import { answered, noteRefusal, refusedAnswer } from "@/lib/offline";
+import { keptBefore, loadBefore, rememberAnswer, type Report } from "@/lib/reports";
 import { NUMBERED, SHEET_TYPES, arrived, dayOf, findPrevious, missingOn, sheetChecks, truckLoad, num as int } from "@/lib/sheetChecks";
 import { findDoubts, getCell, setCell as put, shortName, where, type Doubts } from "@/lib/doubts";
 import PaymentLink from "./PaymentLink";
@@ -12,7 +14,12 @@ import CustomerPick, { CUSTOMER_KEYS, loadCustomers, knows } from "./CustomerPic
 
 type Row = Record<string, unknown>;
 type Fields = Record<string, unknown>;
-export type Report = Draft & { rt?: string; kind?: string; sender?: string; when?: string; ev?: string; photo?: string };
+
+// What somebody has already corrected and confirmed on a paper stays on the phone until they answer (P-056).
+type Kept = { of: string; f: Fields; settled: string[] };
+const keptKey = (id: string) => "bos.draft.review." + id;
+function readKept(d: Report): Kept | null { try { const k = JSON.parse(localStorage.getItem(keptKey(d.id)) || "null") as Kept | null; return k && k.of === JSON.stringify(d.fields) ? k : null; } catch { return null; } }
+const dropKept = (id: string) => { try { localStorage.removeItem(keptKey(id)); } catch {} };
 
 const LABELS: Record<string, string> = {
   date: "Date", sorties_trays: "Sorties (alvéoles)", total_eggs_written: "Total œufs écrit",
@@ -44,28 +51,28 @@ const LABELS: Record<string, string> = {
   contract: "Contrat", meter: "Compteur", reading_date: "Relevé le", due_on: "À payer avant le", previous_index: "Ancien index", current_index: "Nouvel index", coef: "Coefficient", kwh: "kWh", rate_fcfa: "Prix du kWh (FCFA)", ht_fcfa: "Hors taxes (FCFA)", arrears_fcfa: "Impayés (FCFA)", month: "Mois",
   production_trays: "Production notée (alvéoles)", stock_trays: "Stock physique noté (alvéoles)",
 };
-const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)",
+export const TABLE_TITLES: Record<string, string> = { lines: "Articles", rows: "Personnes", stock: "Œufs par taille", rooms: "Salles", bandes: "Bandes", feed_stock: "Aliment en stock (sacs de 50 kg)",
   materials: "Matières premières", feeds: "Aliment fabriqué (sacs de 50 kg)", recipes: "Recettes (kg pour 1 tonne)", stored: "Matières stockées à part", receipts: "Réception du jour", payments: "Versements", deliveries: "Livraisons notées", days: "Jours", history: "Mois d’avant" };
 const TEXT_COLS = new Set(["material", "unit", "size", "room", "bande", "feed", "trays", "treatment", "transfer_note", "customer", "vehicle", "item", "name", "status", "date", "method", "ref", "arrived", "left", "work", "month", "label"]);
 const ORDER = ["label", "in_fcfa", "out_fcfa", "balance_fcfa", "day", "month", "kwh", "name", "arrived", "status", "material", "size", "room", "bande", "feed", "maize_kg", "soy_kg", "mix_kg", "shell_kg", "bone_kg", "palm_kg", "customer", "vehicle", "date", "item", "batches", "per_batch", "quantity", "unit_price", "total", "amount_fcfa", "method", "ref", "opening", "dead_am", "dead_pm", "dead", "sold", "transfer_in", "transfer_out", "transfer_note",
   "feed_am_kg", "feed_pm_kg", "feed_d1_kg", "feed_d2_kg", "feed_fin_kg", "eggs_8h", "eggs_10h", "eggs_12h", "eggs_15h", "eggs_total", "eggs", "trays",
   "production", "received", "used", "moved", "sorties", "closing", "closing_book", "closing_physical", "gap", "treatment", "unit"];
-const label = (k: string) => LABELS[k] ?? k;
+export const label = (k: string) => LABELS[k] ?? k;
 const num = (v: unknown) => (typeof v === "number" ? v : v === "" || v == null ? null : Number(v));
 const filled = (v: unknown) => v != null && v !== "";
 
 const n0 = (v: number) => Math.round(v).toLocaleString("fr-FR");
-const show = (v: unknown) => (typeof v === "number" ? v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : String(v ?? "—"));
+export const show = (v: unknown) => (typeof v === "number" ? v.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) : String(v ?? "—"));
 // The date boxes of the phone speak "2026-09-12", the sheets "12/09/2026".
 const toBox = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim()); return m ? `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}` : ""; };
 const fromBox = (v: string) => (v ? v.split("-").reverse().join("/") : null);
 const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} et ${xs[xs.length - 1]}` : xs[0] ?? "");
 const first = (s?: string) => shortName(s ?? "");
 // "17/11/2026" → "17 novembre"
-const dayName = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim());
+export const dayName = (v: unknown) => { const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(v ?? "").trim());
   return m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : ""; };
 
-function Photo({ path }: { path: string }) {
+export function Photo({ path }: { path: string }) {
   const [url, setUrl] = useState<string | null>(null); const [failed, setFailed] = useState(false);
   const [big, setBig] = useState(false); const [close, setClose] = useState(false);
   useEffect(() => { let on = true; mediaUrl(path).then((u) => { if (on) { if (u) setUrl(u); else setFailed(true); } }).catch(() => on && setFailed(true)); return () => { on = false; }; }, [path]);
@@ -82,7 +89,7 @@ function Photo({ path }: { path: string }) {
   </div>);
 }
 
-function Table({ rows, editing, bad, field, onCell }: {
+export function Table({ rows, editing, bad, field, onCell }: {
   rows: Row[]; editing: boolean; bad: Set<string>; field: string; onCell: (i: number, k: string, v: string, text: boolean) => void;
 }) {
   // Columns that are empty on every line are hidden, except while correcting.
@@ -113,11 +120,11 @@ function Table({ rows, editing, bad, field, onCell }: {
 }
 
 // A room added by hand goes to its place; a room whose figures were all cleared goes away (P-054).
-const tidy = (f: Fields): Fields => !Array.isArray(f.rooms) ? f : { ...f, rooms: (f.rooms as Row[]).filter((r) => Object.entries(r).some(([k, v]) => k !== "room" && filled(v)))
+export const tidy = (f: Fields): Fields => !Array.isArray(f.rooms) ? f : { ...f, rooms: (f.rooms as Row[]).filter((r) => Object.entries(r).some(([k, v]) => k !== "room" && filled(v)))
   .map((r, i) => ({ r, i, n: Number(String(r.room ?? "").replace(/\D/g, "")) || 999 })).sort((a, b) => a.n - b.n || a.i - b.i).map((x) => x.r) };
 
 // The figures worth a look before saying yes, by kind of sheet.
-function mainFacts(kind: string, f: Fields): [string, string][] {
+export function mainFacts(kind: string, f: Fields): [string, string][] {
   const rows = (k: string) => (Array.isArray(f[k]) ? (f[k] as Row[]) : []);
   const sum = (k: string, get: (r: Row) => number | null) => { const v = rows(k).map(get).filter((x): x is number => x != null); return v.length ? v.reduce((a, b) => a + b, 0) : null; };
   const dead = int(f.dead_total) ?? sum("rooms", (r) => int(r.dead) ?? (int(r.dead_am) == null && int(r.dead_pm) == null ? null : (int(r.dead_am) ?? 0) + (int(r.dead_pm) ?? 0)));
@@ -149,16 +156,29 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   d: Report; pos: number; total: number; left: number; onBack: () => void; onNext: () => void; onReviewed: () => void; onSaved: () => void; canApprove?: boolean; canMoney?: boolean; approvers?: string[]; simple?: boolean;
 }) {
   const [busy, setBusy] = useState(false); const [err, setErr] = useState("");
-  const [f, setF] = useState<Fields>(() => structuredClone(d.fields));
+  const [kept] = useState(() => readKept(d)); const [f, setF] = useState<Fields>(() => structuredClone(kept?.f ?? d.fields));
   const [editing, setEditing] = useState(false); const [all, setAll] = useState(false);
-  const [settled, setSettled] = useState<Set<string>>(new Set()); const [typing, setTyping] = useState<Record<string, string>>({});
-  const [okSums, setOkSums] = useState(""); const [okAsks, setOkAsks] = useState(false);
+  const [settled, setSettled] = useState<Set<string>>(() => new Set(kept?.settled)); const [typing, setTyping] = useState<Record<string, string>>({});
+  const [confirm, setConfirm] = useState(false);
   const [refusing, setRefusing] = useState(false); const [reason, setReason] = useState(""); const [why, setWhy] = useState("");
   const [paid, setPaid] = useState<string | null>(null); // id of the approved payment record, to link it next
   const [done, setDone] = useState<"approved" | "refused" | null>(null); const [later, setLater] = useState(false);
+  const [sending, setSending] = useState(false); const here = useRef(true); const [told, setTold] = useState(0);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
   const [notPosted, setNotPosted] = useState("");
   const [ask, setAsk] = useState<{ key: string; name: string } | null>(null);
   const changed = JSON.stringify(f) !== JSON.stringify(d.fields);
+  useEffect(() => {
+    if (done || sending) return;
+    if (!changed && !settled.size) return dropKept(d.id);
+    try { localStorage.setItem(keptKey(d.id), JSON.stringify({ of: JSON.stringify(d.fields), f, settled: [...settled] } satisfies Kept)); } catch {}
+  }, [d.id, d.fields, f, settled, changed, done, sending]);
+  // An answer kept on the phone leaves by itself later: say so here, or say that it was not accepted.
+  useEffect(() => {
+    if (!later) return;
+    const look = () => { if (answered().has(d.id)) return; const no = refusedAnswer(d.id); setLater(false); if (no) { setDone(null); setErr(no.reason); } };
+    window.addEventListener("bos-offline-change", look); return () => window.removeEventListener("bos-offline-change", look);
+  }, [later, d.id]);
   const kind = d.kind ?? ""; const isSheet = SHEET_TYPES.includes(kind);
   const who = first(d.sender);
 
@@ -169,9 +189,9 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   useEffect(() => {
     if (!isSheet) return;
     let on = true;
-    supabase.from("current_record").select("fields").eq("business_id", d.business_id).eq("record_type_id", d.record_type_id)
-      .order("occurred_at", { ascending: false }).limit(numbered ? 400 : 40)
-      .then(({ data }) => { if (on) setPrev(findPrevious({ date: day, site, number: no, supplier: by }, (data ?? []).map((x) => x.fields as Fields), kind)); });
+    const use = (l: Fields[]) => { const p = findPrevious({ date: day, site, number: no, supplier: by }, l, kind); if (on) setPrev((x) => (x !== undefined && JSON.stringify(x) === JSON.stringify(p) ? x : p)); };
+    // The copy on the phone first: on a slow network nobody waits for it.
+    (async () => { const k = await keptBefore(d.business_id, d.record_type_id); if (k) use(k); const l = await loadBefore(d.business_id, d.record_type_id, kind); if (l) use(l); else if (!k) use([]); })();
     return () => { on = false; };
   }, [isSheet, d.business_id, d.record_type_id, day, site, numbered, no, by, kind]);
 
@@ -194,8 +214,8 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
     const g = questions.reduce((x, q) => (settled.has(q.cell) || q.other == null ? x : put(x, q.cell, q.other)), f);
     return sheetChecks(kind, g, prev ?? null).filter((p) => !p.cells.some((c) => asked.has(c))).map((p) => p.text);
   }, [isSheet, kind, f, prev, doubts, questions, settled]);
-  const sumsOpen = sums.length > 0 && okSums !== sums.join("|");
-  const open = questions.filter((q) => !settled.has(q.cell)).length + (sumsOpen ? 1 : 0) + (asks.length && !okAsks ? 1 : 0);
+  // Still in doubt: said once more in a window after "Tout est bon", with one touch to confirm (P-056).
+  const unsure = [...questions.filter((q) => !settled.has(q.cell)).map((q) => `${where(f, q.cell, label).name} : ${n0(q.read)}${q.other != null ? `, ou peut-être ${n0(q.other)}` : ""}`), ...sums, ...asks];
   const twice = (numbered || kind === "attendance_sheet") && !!prev; // the same paper, photographed twice
   // Attendance over several days (P-044): the sheet often dates only the first one, so somebody gives the others.
   const isDays = kind === "attendance_sheet" && Array.isArray(f.days) && f.days.length > 0;
@@ -240,7 +260,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   useEffect(() => { if (isCash) supabase.rpc("site_cash", { p_business: d.business_id }).then(({ data }) => setBoxes((data as { accounts: { id: string; name: string }[] } | null)?.accounts ?? null)); }, [isCash, d.business_id]);
   const pickBox = isCash && !!boxes && boxes.length > 1;
 
-  const todo = open + (pickBox && !box ? 1 : 0) + (undated && !twice ? 1 : 0) + (isBill && canMoney && billPaid === null && !twice ? 1 : 0);
+  const todo = (pickBox && !box ? 1 : 0) + (undated && !twice ? 1 : 0) + (isBill && canMoney && billPaid === null && !twice ? 1 : 0);
   const ready = !!doubts && todo === 0 && !twice;
   // An invoice goes to Achats when it is approved (P-042). Bags of an old invoice are used by now: they should not come back into the stock.
   const isInvoice = kind === "supplier_invoice";
@@ -255,7 +275,10 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
     setF((x) => put(x, id, text ? (v === "" ? null : v) : v === "" ? null : Number(v.replace(/[^\d-]/g, "")))); setSettled((s) => new Set(s).add(id));
   }
 
-  async function approve() {
+  function correct() { setConfirm(false); setEditing(true); setAll(true); setTimeout(() => document.getElementById("rv-all")?.scrollIntoView({ block: "start" }), 50); }
+  async function approve(sure = false) {
+    if (unsure.length && !sure) { try { navigator.vibrate?.(20); } catch {} return setConfirm(true); }
+    setConfirm(false);
     // A customer name the list does not know: ask before approving (P-031).
     for (const k of CUSTOMER_KEYS) {
       const v = typeof f[k] === "string" ? (f[k] as string).trim() : "";
@@ -263,10 +286,13 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
     }
     return send(tidy(f));
   }
-  const finish = (r: "approved" | "refused") => { setLater(typeof navigator !== "undefined" && navigator.onLine === false); setDone(r); onReviewed(); };
+  const finish = (r: "approved" | "refused") => { setSending(false); setLater(answered().has(d.id)); dropKept(d.id); rememberAnswer(d.id); setDone(r); onReviewed(); };
+  // The answer shows at once; the network comes after. If the server says no, the paper comes back with the reason.
+  const start = (r: "approved" | "refused") => { try { navigator.vibrate?.(35); } catch {} setBusy(true); setErr(""); setSending(true); setDone(r); };
+  const undo = (r: "approve_draft" | "reject_draft", m: string) => { if (!here.current) return noteRefusal(r, d.id, m); setSending(false); setDone(null); setErr(m); };
   async function send(ff: Fields) {
     const ch = JSON.stringify(ff) !== JSON.stringify(d.fields);
-    setBusy(true); setErr("");
+    start("approved");
     const { data, error } = await supabase.rpc("approve_draft", { p_draft: d.id, p_fields: ch ? ff : null });
     // The invoice is approved; now it becomes a purchase. Offline, both wait in the same queue, in this order.
     if (!error && isInvoice && canMoney) {
@@ -286,8 +312,8 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
     // The days go to Personnel at once; opening Personnel does it too, so a failure here loses nothing.
     if (!error && kind === "attendance_sheet") await supabase.rpc("sync_attendance", { p_business: d.business_id });
     setBusy(false);
-    if (error) setErr(/^Déjà/.test(error.message) ? error.message : "Impossible de valider. Vérifiez vos droits ou le réseau, puis réessayez.");
-    else if ("amount_fcfa" in ff && data) { setPaid(String(data)); onReviewed(); } // a payment: offer to link it to an order
+    if (error) undo("approve_draft", /^Déjà/.test(error.message) ? error.message : "Impossible de valider. Vérifiez vos droits ou le réseau, puis réessayez.");
+    else if ("amount_fcfa" in ff && data) { setSending(false); setDone(null); dropKept(d.id); rememberAnswer(d.id); setPaid(String(data)); onReviewed(); } // a payment: offer to link it to an order
     else finish("approved");
   }
   async function saveEdit() {
@@ -297,18 +323,26 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   }
   async function refuse() {
     const note = reason === OTHER ? why.trim() : reason; if (!note) return;
-    setBusy(true); setErr("");
+    setRefusing(false); start("refused");
     const { error } = await supabase.rpc("reject_draft", { p_draft: d.id, p_note: note });
-    setBusy(false); setRefusing(false);
-    if (error) setErr(/^Déjà/.test(error.message) ? error.message : "Impossible de refuser. Réessayez."); else finish("refused");
+    setBusy(false);
+    if (error) undo("reject_draft", /^Déjà/.test(error.message) ? error.message : "Impossible de refuser. Réessayez."); else finish("refused");
+  }
+
+  // "Tout est bon" always answers: when something is still open, it goes there and says what to do.
+  const open1 = () => document.querySelector<HTMLElement>('.rv [data-open="true"]');
+  function nudge() {
+    try { navigator.vibrate?.([20, 60, 20]); } catch {}
+    setTold((n) => n + 1); const el = twice ? null : open1(); if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.remove("rv-nudge"); void el.offsetWidth; el.classList.add("rv-nudge");
   }
 
   const title = d.rt ?? "Rapport"; const date = dayName(f.date);
   if (paid) return <div className="body"><PaymentLink businessId={d.business_id} paymentId={paid} customer={String(f.customer ?? "")} onDone={() => { setPaid(null); finish("approved"); }} /></div>;
   if (done) return (<>
-    <div className={"body rv-done" + (simple ? " easy" : "")}><span className={"rv-mark" + (done === "refused" ? " no" : "")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
-      <h1>{done === "approved" ? "C’est validé" : who ? `Renvoyé à ${who}` : "C’est refusé"}</h1>
-      <p>{later ? "Gardé sur ce téléphone : la réponse partira avec le réseau." : done === "approved" ? (notPosted ? (isCash ? `Mais les lignes ne sont pas dans la caisse : ${notPosted}.` : `Mais elle n’est pas entrée dans les achats : ${notPosted}.`) : isCash ? cashSaid || "Les lignes iront dans la caisse." : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : isBill ? "" : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : isBill ? (billPaid ? "Elle est dans les achats, notée payée. La caisse n’a pas changé." : "Elle est dans les achats, à payer.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
+    <div className={"body rv-done" + (simple ? " easy" : "")}><span key={sending ? "go" : "end"} className={"rv-mark" + (done === "refused" ? " no" : "") + (sending ? " go" : " pop")}><Icon name={done === "refused" ? "reply" : "check"} size={48} /></span>
+      <h1>{sending || later ? "C’est noté" : done === "approved" ? "C’est validé" : who ? `Renvoyé à ${who}` : "C’est refusé"}</h1>
+      <p role="status">{sending ? "Envoi en cours… Vous pouvez continuer." : later ? "Gardé sur ce téléphone. La réponse partira toute seule dès que le réseau revient." : done === "approved" ? (notPosted ? (isCash ? `Mais les lignes ne sont pas dans la caisse : ${notPosted}.` : `Mais elle n’est pas entrée dans les achats : ${notPosted}.`) : isCash ? cashSaid || "Les lignes iront dans la caisse." : isInvoice ? (canMoney ? `Elle est dans les achats${came && toStock ? `, et ${n0(came)} sacs sont entrés dans le stock` : ""}. La caisse n’a pas changé.` : isBill ? "" : "Une personne qui voit l’argent doit encore l’ajouter aux achats.") : isBill ? (billPaid ? "Elle est dans les achats, notée payée. La caisse n’a pas changé." : "Elle est dans les achats, à payer.") : "Les chiffres sont à jour.") : `Raison : ${(reason === OTHER ? why : reason).toLowerCase()}.${who ? ` ${who} la voit dans son application.` : ""}`}</p></div>
     <div className="rv-foot rv-col">
       {left > 0 && <button className="primary rv-main" onClick={onNext}>{left > 1 ? `Suivant (${left} restent)` : "Suivant (1 reste)"}</button>}
       <button className={left > 0 ? "rv-link" : "primary rv-main"} onClick={onBack}>{simple ? "Accueil" : "Retour à la liste"}</button></div></>);
@@ -361,12 +395,10 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
         {sums.length > 0 && <section className="rv-q">
           <h2>{!sums.some((t) => t.includes("=")) ? "Vérifiez ce point" : sums.length > 1 ? `${sums.length} calculs ne tombent pas juste` : "Un calcul ne tombe pas juste"}</h2>
           <ul>{sums.map((t) => <li key={t}>{t}</li>)}</ul>
-          <p>{d.photo ? "Comparez avec la photo." : "Vérifiez cette fiche."} Si c’est bien comme ça, vous pouvez la garder.</p>
-          <div className="rv-two"><button className={sumsOpen ? "" : "on"} aria-pressed={!sumsOpen} onClick={() => setOkSums(sumsOpen ? sums.join("|") : "")}>{sums.some((t) => t.includes("=")) ? "C’est bien écrit" : "C’est normal"}</button>
-            <button onClick={() => { setEditing(true); setAll(true); setTimeout(() => document.getElementById("rv-all")?.scrollIntoView({ block: "start" }), 50); }}>Corriger</button></div></section>}
+          <p>{d.photo ? "Comparez avec la photo." : "Vérifiez cette fiche."}</p>
+          <div className="rv-two one"><button onClick={correct}>Corriger</button></div></section>}
 
-        {asks.length > 0 && <section className="rv-q"><h2>À vérifier</h2><ul>{asks.map((t) => <li key={t}>{t}</li>)}</ul>
-          <div className="rv-two one"><button className={okAsks ? "on" : ""} aria-pressed={okAsks} onClick={() => setOkAsks(!okAsks)}>J’ai vérifié</button></div></section>}
+        {asks.length > 0 && <section className="rv-q"><h2>À vérifier</h2><ul>{asks.map((t) => <li key={t}>{t}</li>)}</ul></section>}
 
         {isInvoice && canMoney && canApprove && doubts && !twice && came > 0 && <section className="rv-q" aria-label="Stock">
           <h2>Ajouter {n0(came)} sacs au stock ?</h2>
@@ -374,10 +406,10 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           <div className="rv-two"><button className={toStock ? "on" : ""} aria-pressed={toStock} onClick={() => setStockPick(true)}>Oui</button>
             <button className={toStock ? "" : "on"} aria-pressed={!toStock} onClick={() => setStockPick(false)}>Non</button></div></section>}
 
-        {pickBox && doubts && <section className="rv-q rv-days"><h2>C’est le cahier de quelle caisse ?</h2>
+        {pickBox && doubts && <section className="rv-q rv-days" data-open={!box}><h2>C’est le cahier de quelle caisse ?</h2>
           <div className="rv-two one" style={{ marginTop: 10 }}>{boxes!.map((b) => <button key={b.id} className={box === b.id ? "on" : ""} aria-pressed={box === b.id} onClick={() => setBox(b.id)}>{b.name}</button>)}</div></section>}
 
-        {isDays && doubts && !twice && <section className="rv-q rv-days">
+        {isDays && doubts && !twice && <section className="rv-q rv-days" data-open={undated > 0}>
           <h2>{undated ? "Quelle est la date de chaque jour ?" : "Dates de la feuille"}</h2>
           {undated > 0 && <p>La feuille compte {days.length} jours{undated < days.length ? `, mais ${undated > 1 ? `${undated} dates ne sont pas écrites` : "une date n’est pas écrite"}` : ""}.</p>}
           {days.map((x, i) => <label key={i} className="rv-day"><span><b>Jour {String(x.day)}</b>{list([...new Set(people.filter((r) => int(r.day) === int(x.day) && !/^abs/i.test(String(r.status ?? ""))).map((r) => String(r.name ?? "?")))])}</span>
@@ -391,7 +423,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
           <div className="rv-two"><button onClick={() => markAbsent(m.day, m.names)}>Oui, absent{m.names.length > 1 ? "s" : ""}</button>
             <button onClick={() => setNotAbsent((s) => new Set(s).add(m.day))}>Non</button></div></section>)}
 
-        {isBill && canMoney && canApprove && doubts && !twice && <section className="rv-q">
+        {isBill && canMoney && canApprove && doubts && !twice && <section className="rv-q" data-open={billPaid === null}>
           <h2>Cette facture est-elle déjà payée ?</h2>
           <p>{f.due_on ? `À payer avant le ${String(f.due_on)}${(dayOf(f.due_on) ?? 1e9) < Math.floor(new Date().getTime() / 86400000) ? " : la date est passée." : "."}` : "Le papier ne le dit pas."}</p>
           <div className="rv-two"><button className={billPaid === true ? "on" : ""} aria-pressed={billPaid === true} onClick={() => setBillPaid(true)}>Oui</button>
@@ -422,13 +454,19 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       {err && <p className="rv-no" role="alert">{err}</p>}
       {ask ? <CustomerPick business={d.business_id} name={ask.name} onCancel={() => setAsk(null)} onPick={(nm) => { const ff = { ...f, [ask.key]: nm }; setF(ff); setAsk(null); send(ff); }} />
         : canApprove ? <>
-          {!ready && doubts && <p className="muted">{twice ? "Déjà enregistré : refusez ce double" : todo > 1 ? `${todo} points à confirmer avant de valider` : "1 point à confirmer avant de valider"}</p>}
+          {!ready && doubts && <p key={told} className={told ? "rv-told" : "muted"} role="status">{twice ? "Déjà enregistré : refusez ce double" : todo > 1 ? `${todo} points à confirmer avant de valider` : "1 point à confirmer avant de valider"}</p>}
           <div className="rv-btns"><button disabled={busy} onClick={() => setRefusing(true)}>Refuser</button>
-            <button className="primary rv-main" disabled={busy || !ready} onClick={approve}><Icon name="check" size={26} />Tout est bon</button></div></>
+            {ready || !doubts ? <button className="primary rv-main" disabled={busy || !ready} onClick={() => approve()}><Icon name="check" size={26} />{doubts ? "Tout est bon" : "Un instant…"}</button>
+              : <button className="rv-main rv-wait" onClick={nudge}>{twice ? "Tout est bon" : todo > 1 ? "Voir les points" : "Voir le point"}</button>}</div></>
         : <><p className="muted">Vous ne pouvez pas valider ce rapport.{approvers.length > 0 ? ` Peuvent le faire : ${approvers.join(", ")}.` : ""}</p>
           {changed && <button className="primary rv-main" disabled={busy} onClick={saveEdit}>Enregistrer ma correction</button>}</>}
     </div>
 
+    {confirm && <div className="rv-shade" onClick={(e) => { if (e.target === e.currentTarget) setConfirm(false); }}>
+      <section className="rv-sheet" role="dialog" aria-label="Confirmer"><h2>{unsure.length > 1 ? "Êtes-vous sûr de ces points ?" : "Êtes-vous sûr de ce point ?"}</h2>
+        <ul className="rv-sure">{unsure.slice(0, 6).map((t) => <li key={t}>{t}</li>)}{unsure.length > 6 && <li>et {unsure.length - 6} autres</li>}</ul>
+        <button className="primary rv-main" onClick={() => approve(true)}><Icon name="check" size={26} />Oui, c’est bon</button>
+        <button className="rv-second" onClick={correct}>Corriger</button></section></div>}
     {refusing && <div className="rv-shade" onClick={(e) => { if (e.target === e.currentTarget) setRefusing(false); }}>
       <section className="rv-sheet" role="dialog" aria-label="Refuser"><h2>Pourquoi refuser ?</h2>
         <p>{who ? `${who} verra la raison${d.photo ? " et pourra refaire la photo" : ""}.` : "La raison reste avec le rapport."}</p>

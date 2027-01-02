@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { assemble, expand, solve } from "../lib/sheetCells";
+import { changes } from "../lib/changes";
 
 const B = "broiler_report"; type R = Record<string, unknown>;
 const line = (room: number, o: unknown, am: unknown, pm: unknown, d: unknown, s: unknown, fin: unknown, c: unknown) => [room, o, am, pm, d, s, null, null, fin, null, null, null, c, null];
@@ -60,4 +61,8 @@ test("a room forgotten everywhere comes back from the totals, and is said", () =
   const rows = T.filter((r) => r[0] !== 8).map((r) => line(r[0]!, r[1], r[2], r[3], r[4], r[5], null, r[6])); const a = assemble(B, { ...TOT, rooms: rows });
   const r = (a.fields.rooms as R[]).at(-1)!; assert.deepEqual([r.room, r.opening, r.dead, r.sold, r.closing], [null, 2310, 7, 103, 2200]); assert.match(a.notes[0], /Une salle manquait/);
   assert.equal((assemble(B, { ...TOT, columns: { room: C().room }, rooms: rows }).fields.rooms as R[])[3].room, "8");
+});
+test("history says what changed, in words", () => {
+  const a = { date: "01/02/2027", rooms: [{ room: "4", opening: 1205, sold: null }, { room: "5", opening: 10 }] }, b = { date: "02/02/2027", rooms: [{ room: "3", opening: 7 }, { room: "4", opening: 1175, sold: 2 }] };
+  assert.deepEqual(changes(a, b, (k) => ({ date: "Date", opening: "Début", sold: "Vendus" }[k] ?? k)).map((x) => x.replace(/[\u202f\u00a0]/g, " ")), ["Date : 01/02/2027 → 02/02/2027", "Salle 3 : ajoutée", "Salle 4, début : 1 205 → 1 175", "Salle 4, vendus : vide → 2", "Salle 5 : enlevée"]);
 });

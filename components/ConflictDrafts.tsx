@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { readConflicts, redoConflict, dropConflict, type Conflict } from "@/lib/offline";
 
 const NAMES: Record<string, string> = {
-  approve_draft: "Approbation d'un rapport", reject_draft: "Rejet d'un rapport", add_stock_move: "Mouvement de stock", record_stock_count: "Comptage de stock",
+  approve_draft: "Approbation d'un rapport", reject_draft: "Rejet d'un rapport", correct_record: "Correction d'un rapport", delete_record: "Suppression d'un rapport", restore_record: "Retour d'un rapport", add_stock_move: "Mouvement de stock", record_stock_count: "Comptage de stock",
   apply_stock_suggestion: "Suggestion de stock", dismiss_stock_suggestion: "Suggestion de stock", record_payment: "Paiement", create_invoice: "Facture",
   pay_payslip: "Paie", prepare_payslip_custom: "Fiche de paie", prepare_payslip: "Fiche de paie", record_advance: "Avance sur salaire", set_attendance: "Présence",
   create_employee: "Nouvel employé", cancel_payslip: "Annulation de fiche",

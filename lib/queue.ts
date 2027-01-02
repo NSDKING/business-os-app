@@ -15,6 +15,7 @@ export type Pending = {
 };
 const KEY = "bos.queue.v1";
 export const QUEUE_FLUSHED_EVENT = "bos-queue-flushed";
+export const READ_EVENT = "bos-message-read"; // the AI has answered about one message: { id, drafts?, skipped?, error? } (P-055)
 
 export function readQueue(): Pending[] {
   try { return JSON.parse(localStorage.getItem(KEY) || "[]"); } catch { return []; }
@@ -81,7 +82,8 @@ async function pass(): Promise<string[]> {
     changed();
     if (error) continue;
     // Ask the AI to read it and propose reports. Fire and forget: a failure never blocks sending.
-    if (kind === "image" || (kind === "text" && p.text.trim().length >= 8)) supabase.functions.invoke("extract", { body: { message_id: p.id } }).catch(() => {});
+    if (kind === "image" || (kind === "text" && p.text.trim().length >= 8)) supabase.functions.invoke("extract", { body: { message_id: p.id } })
+      .then(({ data, error }) => { if (data && !error && typeof window !== "undefined") window.dispatchEvent(new CustomEvent(READ_EVENT, { detail: { id: p.id, ...(data as object) } })); }).catch(() => {});
     // Tell the other people of the conversation (push notification, P-050). Also fire and forget.
     supabase.functions.invoke("notify", { body: { message_id: p.id } }).catch(() => {});
   }
