@@ -112,6 +112,10 @@ function Table({ rows, editing, bad, field, onCell }: {
   );
 }
 
+// A room added by hand goes to its place; a room whose figures were all cleared goes away (P-054).
+const tidy = (f: Fields): Fields => !Array.isArray(f.rooms) ? f : { ...f, rooms: (f.rooms as Row[]).filter((r) => Object.entries(r).some(([k, v]) => k !== "room" && filled(v)))
+  .map((r, i) => ({ r, i, n: Number(String(r.room ?? "").replace(/\D/g, "")) || 999 })).sort((a, b) => a.n - b.n || a.i - b.i).map((x) => x.r) };
+
 // The figures worth a look before saying yes, by kind of sheet.
 function mainFacts(kind: string, f: Fields): [string, string][] {
   const rows = (k: string) => (Array.isArray(f[k]) ? (f[k] as Row[]) : []);
@@ -257,7 +261,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       const v = typeof f[k] === "string" ? (f[k] as string).trim() : "";
       if (v && !knows(await loadCustomers(d.business_id), v)) return setAsk({ key: k, name: v });
     }
-    return send(f);
+    return send(tidy(f));
   }
   const finish = (r: "approved" | "refused") => { setLater(typeof navigator !== "undefined" && navigator.onLine === false); setDone(r); onReviewed(); };
   async function send(ff: Fields) {
@@ -288,7 +292,7 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
   }
   async function saveEdit() {
     setBusy(true); setErr("");
-    const { error } = await supabase.rpc("edit_draft", { p_draft: d.id, p_fields: f });
+    const { error } = await supabase.rpc("edit_draft", { p_draft: d.id, p_fields: tidy(f) });
     setBusy(false); if (error) setErr("Impossible d'enregistrer la correction."); else { onSaved(); onBack(); }
   }
   async function refuse() {
@@ -321,7 +325,8 @@ export default function ReviewScreen({ d, pos, total, left, onBack, onNext, onRe
       </div>))}
     {tables.filter(([, rows]) => rows.length > 0).map(([k, rows]) => (
       <div key={k} style={{ marginTop: 14 }}><b>{isCash && k === "rows" ? "Lignes du cahier" : TABLE_TITLES[k] ?? label(k)}</b>
-        <Table rows={rows} editing={editing} bad={bad} field={k} onCell={(i, c, v, text) => editCell(k, i, c, v, text)} /></div>))}
+        <Table rows={rows} editing={editing} bad={bad} field={k} onCell={(i, c, v, text) => editCell(k, i, c, v, text)} />
+        {editing && k === "rooms" && <button className="rv-link left" onClick={() => setF((x) => ({ ...x, rooms: [...(x.rooms as Row[]), Object.fromEntries(Object.keys((x.rooms as Row[])[0]).map((c) => [c, null]))] }))}>+ Ajouter une salle</button>}</div>))}
   </>;
   const reasons = [...(twice || numbered ? [TWICE] : []), ...(d.photo ? WITH_PHOTO : NO_PHOTO), OTHER];
 
