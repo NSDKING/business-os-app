@@ -16,7 +16,7 @@ import Icon from "@/components/Icon";
 import Avatar from "@/components/Avatar";
 import { toAvatar } from "@/lib/image";
 import dynamic from "next/dynamic";
-import { forgetWho, readWho, saveWho, signedIn } from "@/lib/who";
+import { forgetWho, readLink, readWho, saveWho, signedIn } from "@/lib/who";
 
 // Each screen is its own file, so that opening the app only reads the first one (P-051).
 // The service worker keeps the others on the phone: they must also work without a network.
@@ -134,8 +134,9 @@ export default function Home() {
   if (ctx === undefined) return <div className="shell"><div className="body muted">Chargement…</div></div>;
   if (ctx === null) return (
     <div className="shell"><div className="top">Business OS</div>
-      <div className="body"><div className="card"><h3>Accès sur invitation</h3>
-        <p className="muted">Ouvrez le lien d'invitation que le propriétaire vous a envoyé sur WhatsApp.</p></div></div></div>);
+      <div className="body">{(() => { const l = readLink(); return l ? <div style={{ textAlign: "center", paddingTop: 40 }}><h2 style={{ fontSize: 26 }}>{l.name ? `C'est bien vous, ${l.name} ?` : "Revenir dans l'application"}</h2>
+        <button className="primary big" style={{ minHeight: 72, fontSize: 24 }} onClick={() => { location.href = "/join/" + l.token; }}>Entrer</button></div>
+        : <div className="card"><h3>Touchez votre lien</h3><p className="muted">Ouvrez le message WhatsApp du responsable et touchez le lien. S&apos;il ne marche plus, demandez-lui un nouveau lien.</p></div>; })()}</div></div>);
 
   // Owners and directors land on Accueil, the dashboard (P-037). Employees keep their own home (WorkerHome).
   const TABS: { t: Tab; label: string; icon: "home" | "chat" | "clipboard" | "doc" | "briefcase" }[] = [
@@ -156,7 +157,7 @@ export default function Home() {
           : job === "cash" ? <SiteCash ctx={ctx} onPhoto={(f) => sendPhoto(ctx, f)} />
           : job === "stock" ? <Stock ctx={ctx} /> : null}
         {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(waitingCount())} onFull={setFull} full={full} gear={null} jump={told} simple />}
-        {!job && tab === "settings" && <Settings ctx={ctx} />}
+        {!job && tab === "settings" && <Settings ctx={ctx} simple />}
 </>}
     </div></div>);
   }
@@ -243,7 +244,13 @@ function MessagesArea({ ctx, online, isAdmin, onQueue, onFull, full, gear, jump,
   </>);
 }
 
-function Settings({ ctx }: { ctx: Ctx }) {
+function ShareLink({ name, link }: { name: string; link: string }) {
+  const text = `Bonjour${name ? " " + name : ""}, voici votre lien pour entrer dans l'application : ${link}\nTouchez-le, puis « Entrer ». Gardez ce message : le lien est personnel, ne le partagez pas.`;
+  return <div style={{ margin: "10px 0" }}><a href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer"><button className="primary big">Envoyer par WhatsApp</button></a>
+    <p className="muted" style={{ wordBreak: "break-all" }}>{link}</p></div>;
+}
+
+function Settings({ ctx, simple }: { ctx: Ctx; simple?: boolean }) {
   const [name, setName] = useState(""); const [link, setLink] = useState(""); const [err, setErr] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const [me, setMe] = useState<{ avatar: string | null }>({ avatar: null });
@@ -281,6 +288,13 @@ function Settings({ ctx }: { ctx: Ctx }) {
     const { data, error } = await supabase.rpc("create_invite", { p_business: ctx.business_id, p_name: name });
     if (error) return setErr("Vous n'avez pas le droit d'inviter.");
     setLink(`${location.origin}/join/${data}`); setName(""); loadTeam();
+  }
+  // A person's own link: always the same for an employee, replaced when the phone is lost.
+  const [fresh, setFresh] = useState<{ id: string; link: string; err?: boolean } | null>(null);
+  async function renew(t: { member_id: string; name: string }) {
+    if (!window.confirm(`Créer un nouveau lien pour ${t.name} ? L'ancien lien et l'ancien téléphone ne marcheront plus.`)) return;
+    const { data, error } = await supabase.rpc("renew_invite", { p_member: t.member_id });
+    setFresh({ id: t.member_id, link: data ? `${location.origin}/join/${data}` : "", err: !!error || !data });
   }
   async function toggle(member_id: string, chan: string, on: boolean) {
     const row = team.find((t) => t.member_id === member_id)!;
@@ -324,7 +338,8 @@ function Settings({ ctx }: { ctx: Ctx }) {
         <p className="muted">Cochez les groupes que chaque personne peut voir et où elle peut écrire. {saved && <b>{saved}</b>}</p>
         {team.map((t) => (
           <div key={t.member_id} style={{ padding: "10px 0", borderTop: "1px solid var(--line)" }}>
-            <div style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={t.name} src={t.avatar} size={36} /><b>{t.name}</b></div>
+            <div style={{ display: "flex", gap: 10, alignItems: "center" }}><Avatar name={t.name} src={t.avatar} size={36} /><b style={{ flex: 1 }}>{t.name}</b>{t.name !== ctx.name && <button onClick={() => renew(t)}>Nouveau lien</button>}</div>
+            {fresh?.id === t.member_id && (fresh.err ? <p style={{ color: "var(--error)" }}>Pas réussi. Réessayez avec du réseau.</p> : <ShareLink name={t.name} link={fresh.link} />)}
             <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginTop: 8 }}>
               {channels.filter((c) => !c.name.startsWith("direct:")).map((c) => (
                 <label key={c.id} className={"chips"} style={{ display: "inline-flex", gap: 6, alignItems: "center", minHeight: 40 }}>
@@ -340,10 +355,10 @@ function Settings({ ctx }: { ctx: Ctx }) {
         <p><input placeholder="Nom de la personne" value={name} onChange={(e) => setName(e.target.value)} /></p>
         <button className="primary big" disabled={!name.trim()} onClick={invite}>Créer le lien</button>
         {err && <p style={{ color: "var(--error)" }}>{err}</p>}
-        {link && <p className="muted" style={{ wordBreak: "break-all" }}>Envoyez ce lien par WhatsApp (valable 7 jours, une seule fois). La personne ne verra aucun groupe tant que vous ne les avez pas cochés ci-dessus :<br /><b>{link}</b></p>}
+        {link && <><ShareLink name="" link={link} /><p className="muted">La personne ne verra aucun groupe tant que vous ne les avez pas cochés ci-dessus.</p></>}
       </div>
     </>)}
-    <button style={{ marginTop: 28, width: "100%" }} onClick={async () => { const n = waitingCount();
-      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra un NOUVEAU LIEN du responsable pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>
+    {!simple && <button style={{ marginTop: 28, width: "100%" }} onClick={async () => { const n = waitingCount();
+      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra un nouveau lien pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut({ scope: "local" }); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>}
   </div>);
 }
