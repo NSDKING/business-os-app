@@ -245,7 +245,7 @@ function MessagesArea({ ctx, online, isAdmin, onQueue, onFull, full, gear, jump,
 }
 
 function ShareLink({ name, link }: { name: string; link: string }) {
-  const text = `Bonjour${name ? " " + name : ""}, voici votre lien pour entrer dans l'application : ${link}\nTouchez-le, puis « Entrer ». Gardez ce message : le lien est personnel, ne le partagez pas.`;
+  const text = `Bonjour${name ? " " + name : ""}, voici votre lien pour entrer dans l'application : ${link}\nTouchez-le et choisissez un code à 6 chiffres. Gardez ce message : le même lien et votre code servent à revenir. Ne donnez votre code à personne.`;
   return <div style={{ margin: "10px 0" }}><a href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noopener noreferrer"><button className="primary big">Envoyer par WhatsApp</button></a>
     <p className="muted" style={{ wordBreak: "break-all" }}>{link}</p></div>;
 }
@@ -289,10 +289,10 @@ function Settings({ ctx, simple }: { ctx: Ctx; simple?: boolean }) {
     if (error) return setErr("Vous n'avez pas le droit d'inviter.");
     setLink(`${location.origin}/join/${data}`); setName(""); loadTeam();
   }
-  // A person's own link: always the same for an employee, replaced when the phone is lost.
+  // A person's own link, replaced when the code is forgotten or the phone is lost.
   const [fresh, setFresh] = useState<{ id: string; link: string; err?: boolean } | null>(null);
   async function renew(t: { member_id: string; name: string }) {
-    if (!window.confirm(`Créer un nouveau lien pour ${t.name} ? L'ancien lien et l'ancien téléphone ne marcheront plus.`)) return;
+    if (!window.confirm(`Créer un nouveau lien pour ${t.name} ? Utile si le code est oublié ou le téléphone perdu. L'ancien lien, l'ancien code et l'ancien téléphone ne marcheront plus.`)) return;
     const { data, error } = await supabase.rpc("renew_invite", { p_member: t.member_id });
     setFresh({ id: t.member_id, link: data ? `${location.origin}/join/${data}` : "", err: !!error || !data });
   }
@@ -359,6 +359,6 @@ function Settings({ ctx, simple }: { ctx: Ctx; simple?: boolean }) {
       </div>
     </>)}
     {!simple && <button style={{ marginTop: 28, width: "100%" }} onClick={async () => { const n = waitingCount();
-      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra un nouveau lien pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut({ scope: "local" }); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>}
+      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra votre lien et votre code pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut({ scope: "local" }); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>}
   </div>);
 }
