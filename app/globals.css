@@ -19,6 +19,7 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 .tabs button.on{color:var(--primary);font-weight:600;box-shadow:inset 0 3px 0 var(--primary)}
 .composer{flex:none;display:flex;gap:6px;padding:8px 10px;background:var(--bg);border-top:1px solid var(--line);align-items:flex-end;position:relative}
 .composer textarea{flex:1;min-width:0;border-radius:23px;padding:10px 16px;resize:none;max-height:132px;line-height:1.4}
+.whome{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 /* Conversation (P-048) */
 .pushcard{margin:8px 16px 14px;border:2px solid var(--primary)}.body>.pushcard:not(:first-child){margin-left:0;margin-right:0}
 .ic{border:0;background:none;min-width:44px;min-height:46px;padding:0;display:flex;align-items:center;justify-content:center;color:inherit;cursor:pointer;flex:none}

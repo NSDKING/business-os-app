@@ -158,10 +158,24 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     const out = await x.stop(); if (out) await send("audio", out.dataUrl, out.seconds);
   }
 
+  // A photo the AI has not read: one touch asks it again. A paper to check opens the check.
+  const [reading, setReading] = useState("");
+  const notRead = (s: Sent) => s.state === "reading" && s.kind === "image" && Date.now() - Date.parse(s.sent_at) > 60000;
+  async function readAgain(id: string) {
+    setReading(id); setErr(""); setDone("");
+    const { data, error } = await supabase.functions.invoke("extract", { body: { message_id: id } });
+    const r = (data ?? {}) as { drafts?: number; skipped?: string; error?: string };
+    await loadSent(); setReading("");
+    if (error || r.error) setErr(navigator.onLine ? "La photo n'a pas pu être lue pour le moment. Elle est bien gardée : réessayez plus tard." : "Pas de réseau. Réessayez quand il revient.");
+    else if (r.drafts || r.skipped === "done") setDone(keeper ? "Photo lue ✓  Vérifiez-la maintenant." : "Photo lue ✓  Le responsable va vérifier.");
+    else setErr("Aucun papier reconnu sur cette photo. Reprenez-la, la feuille à plat et à la lumière.");
+    document.querySelector(".whome")?.scrollTo({ top: 0 });
+  }
+
   // A refused photo or voice note asks to be sent again (P-039), until something of the same kind has gone since.
   const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
 
-  return (<div className="body" style={{ paddingTop: 16 }}>
+  return (<div className="body whome" style={{ paddingTop: 16 }}>
     <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : shortName(ctx.name)}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
@@ -203,10 +217,11 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
 
     <div className="card"><h3 style={{ marginBottom: 6 }}>Ce que j&apos;ai envoyé</h3>
       {sent.length === 0 && <p className="muted">Rien pour l&apos;instant.</p>}
-      {sent.map((s) => <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
+      {sent.map((s) => <div key={s.id} onClick={() => { if (reading) return; if (s.state === "mine") keeper?.onCheck(); else if (notRead(s)) readAgain(s.id); }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
         <Icon name={s.kind === "image" ? "camera" : "mic"} size={24} />
         <div style={{ flex: 1 }}><div style={{ fontSize: 16 }}>{s.label} · {new Date(s.sent_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{s.state === "reading" && s.kind === "image" && Date.now() - Date.parse(s.sent_at) > 180000 ? "Bien reçu, pas encore lu" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div></div></div>)}</div>
+          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{notRead(s) ? "Bien reçu, pas encore lu" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div>
+          {notRead(s) && <button className="primary" style={{ minHeight: 48, marginTop: 8, fontSize: 17 }} disabled={!!reading}>{reading === s.id ? "Lecture en cours…" : "Faire lire la photo"}</button>}</div></div>)}</div>
 
     <button style={{ minHeight: 48, width: "100%", marginTop: 4 }} onClick={onSettings}><Icon name="sliders" size={20} /> Réglages</button>
   </div>);

@@ -343,6 +343,7 @@ function Settings({ ctx }: { ctx: Ctx }) {
         {link && <p className="muted" style={{ wordBreak: "break-all" }}>Envoyez ce lien par WhatsApp (valable 7 jours, une seule fois). La personne ne verra aucun groupe tant que vous ne les avez pas cochés ci-dessus :<br /><b>{link}</b></p>}
       </div>
     </>)}
-    <button className="big" onClick={async () => { const n = waitingCount(); if (n && !window.confirm(`${n} envoi${n > 1 ? "s ne sont" : " n'est"} pas encore parti${n > 1 ? "s" : ""} et ser${n > 1 ? "ont perdus" : "a perdu"}. Se déconnecter quand même ?`)) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>
+    <button style={{ marginTop: 28, width: "100%" }} onClick={async () => { const n = waitingCount();
+      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra un NOUVEAU LIEN du responsable pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>
   </div>);
 }
