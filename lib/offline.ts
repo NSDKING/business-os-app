@@ -107,4 +107,10 @@ export async function flushActions(): Promise<void> {
   } finally { flushing = false; }
 }
 
-export async function wipeLocalCopy() { try { await caches.delete(CACHE); } catch {} try { localStorage.removeItem(ACTIONS); localStorage.removeItem(CONFLICTS); } catch {} }
+export async function wipeLocalCopy() { try { await caches.delete(CACHE); await caches.delete("bos-media-v1"); } catch {} try { localStorage.removeItem(ACTIONS); localStorage.removeItem(CONFLICTS); Object.keys(localStorage).filter((k) => k.startsWith("bos.draft.")).forEach((k) => localStorage.removeItem(k)); } catch {} }
+
+// Last known content of a screen, shown at once while the network answers (P-048). Same cache as above, so signing out erases it.
+export async function peek<T>(key: string): Promise<T | null> {
+  try { const r = await (await caches.open(CACHE)).match(`https://bos.local/peek/${key}`); return r ? await r.json() as T : null; } catch { return null; }
+}
+export async function stash(key: string, value: unknown) { try { await (await caches.open(CACHE)).put(`https://bos.local/peek/${key}`, new Response(JSON.stringify(value))); } catch {} }
