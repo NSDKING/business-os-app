@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, READ_EVENT, readQueue } from "@/lib/queue";
+import { answered } from "@/lib/offline";
+import { preparePapers } from "@/lib/reports";
 import { toPaper, turnPaper, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
 import { PushPrompt } from "./Notifications";
@@ -14,14 +16,15 @@ import type { Ctx } from "./Chats";
 
 type Group = { channel_id: string; name: string };
 type ChatItem = { channel_id: string; kind: string; name: string; unread: number };
-export type Keeper = { onCheck: () => void; onCash: () => void; onStock: () => void };
-type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "mine" | "check" | "ok" | "no"; note?: string | null; reviewed?: string | null };
+export type Keeper = { onCheck: () => void; onCash: () => void; onStock: () => void; onDone: (draft?: string) => void };
+type Sent = { id: string; kind: string; sent_at: string; label: string; state: "waiting" | "reading" | "mine" | "check" | "ok" | "no" | "kept"; note?: string | null; reviewed?: string | null; draft?: string };
 const STATE: Record<Sent["state"], { t: string; c: string }> = {
   waiting: { t: "Pas encore parti : il partira avec le réseau", c: "var(--pending)" },
   reading: { t: "Bien reçu", c: "var(--muted)" },
   mine: { t: "À vérifier par vous", c: "var(--pending)" },
   check: { t: "Le responsable doit vérifier", c: "var(--pending)" },
   ok: { t: "Vérifié ✓", c: "var(--primary)" },
+  kept: { t: "Votre réponse est gardée, elle partira avec le réseau", c: "var(--pending)" },
   no: { t: "Refusé", c: "var(--error)" },
 };
 const tile: React.CSSProperties = { display: "flex", alignItems: "center", gap: 16, width: "100%", minHeight: 88, padding: "14px 18px", margin: "0 0 12px", borderRadius: 18, fontSize: 20, fontWeight: 600, textAlign: "left", cursor: "pointer", border: "1px solid var(--line)", background: "var(--surface)", color: "var(--text)" };
@@ -85,8 +88,9 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       const { data: g } = me?.[0] ? await supabase.from("role_grant").select("scope_record_type_id,scope_unit_id").eq("member_id", me[0].id).eq("permission", "approve").is("revoked_at", null) : { data: [] };
       for (const x of g ?? []) { if (x.scope_record_type_id) mine.add(x.scope_record_type_id); else if (!x.scope_unit_id) all = true; }
       if (g && rts) { const k = rts.filter((x) => all || mine.has(x.id)); setKinds({ names: k.map((x) => x.name), labels: k.map((x) => x.label) }); }
-      const { data: ps } = await supabase.from("draft").select("record_type_id").eq("business_id", ctx.business_id).eq("status", "proposed");
-      if (ps) setCheck(ps.filter((p) => all || mine.has(p.record_type_id)).length);
+      const { data: ps } = await supabase.from("draft").select("id,record_type_id").eq("business_id", ctx.business_id).eq("status", "proposed");
+      const said = answered(), n = (ps ?? []).filter((p) => (all || mine.has(p.record_type_id)) && !said.has(p.id)).length;
+      if (ps) setCheck(n); if (n && navigator.onLine) preparePapers(ctx).catch(() => {}); // ready on the phone before the touch
       const { data: c } = await supabase.rpc("site_cash", { p_business: ctx.business_id });
       if (c) setCash((c as Cash).accounts ?? []);
     }
@@ -96,14 +100,14 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       const s = (src ?? []).find((x) => x.message_id === m.id); const d = s && (ds ?? []).find((x) => x.id === s.draft_id);
       const base = m.kind === "image" ? "Photo" : "Message vocal";
       if (!d) return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: base, state: "reading" };
-      const state: Sent["state"] = d.status === "proposed" ? (all || mine.has(d.record_type_id) ? "mine" : "check") : d.status === "rejected" ? "no" : "ok";
-      return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at };
+      const state: Sent["state"] = d.status === "proposed" ? answered().has(d.id) ? "kept" : (all || mine.has(d.record_type_id) ? "mine" : "check") : d.status === "rejected" ? "no" : "ok";
+      return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at, draft: state === "ok" && (all || mine.has(d.record_type_id)) ? d.id : undefined };
     });
     setSent([...local, ...out.filter((o) => !local.some((l) => l.id === o.id))]);
     // Opened again while a photo is being read: the steps come back.
     const last = out[0]; if (last?.kind === "image" && last.state === "reading" && !over.current.has(last.id) && Date.now() - Date.parse(last.sent_at) < LONG * 1000)
       setTrack((t) => t ?? { id: last.id, step: "read", since: Date.parse(last.sent_at) });
-  }, [ctx.business_id, ctx.person_id, sample, isKeeper]);
+  }, [ctx, sample, isKeeper]);
   // The end of a reading, told by whichever comes first: the AI's answer, a new paper, or a look every 4 seconds (a weak network loses the first two).
   const finish = useCallback((id: string, how: "read" | "none" | "failed" | "long") => {
     if (over.current.has(id)) return; over.current.add(id); setTrack(null); loadSent();
@@ -125,6 +129,11 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     const sub = supabase.channel("home-" + ctx.business_id).on("postgres_changes", { event: "INSERT", schema: "public", table: "draft", filter: `business_id=eq.${ctx.business_id}` }, () => loadSent()).subscribe();
     return () => { supabase.removeChannel(sub); };
   }, [isKeeper, ctx.business_id, loadSent]);
+
+  useEffect(() => { // an answer that was waiting has left: the count and the list follow
+    let n = answered().size; const f = () => { const k = answered().size; if (k !== n) { n = k; loadSent(); } };
+    window.addEventListener("bos-offline-change", f); return () => window.removeEventListener("bos-offline-change", f);
+  }, [loadSent]);
 
   const loadGroups = useCallback(async () => {
     const { data } = await supabase.rpc("chat_list", { p_business: ctx.business_id });
@@ -268,11 +277,12 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
 
     <div className="card"><h3 style={{ marginBottom: 6 }}>Ce que j&apos;ai envoyé</h3>
       {sent.length === 0 && <p className="muted">Rien pour l&apos;instant.</p>}
-      {sent.map((s) => <div key={s.id} onClick={() => { if (reading) return; if (s.state === "mine") keeper?.onCheck(); else if (notRead(s)) readAgain(s.id); }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
+      {sent.map((s) => <div key={s.id} onClick={() => { if (reading) return; if (s.draft) keeper?.onDone(s.draft); else if (s.state === "mine") keeper?.onCheck(); else if (notRead(s)) readAgain(s.id); }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
         <Icon name={s.kind === "image" ? "camera" : "mic"} size={24} />
         <div style={{ flex: 1 }}><div style={{ fontSize: 16 }}>{s.label} · {new Date(s.sent_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
           <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{notRead(s) ? "Bien reçu, pas encore lu" : s.state === "reading" && s.kind === "image" ? "Lecture en cours…" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div>
-          {notRead(s) && <button className="primary" style={{ minHeight: 48, marginTop: 8, fontSize: 17 }} disabled={!!reading}>{reading === s.id ? "Lecture en cours…" : "Faire lire la photo"}</button>}</div></div>)}</div>
+          {notRead(s) && <button className="primary" style={{ minHeight: 48, marginTop: 8, fontSize: 17 }} disabled={!!reading}>{reading === s.id ? "Lecture en cours…" : "Faire lire la photo"}</button>}</div>{s.draft && <span className="rv-go"><Icon name="back" size={20} /></span>}</div>)}
+      {keeper && <button style={{ minHeight: 48, width: "100%", marginTop: 8, fontSize: 17 }} onClick={() => keeper.onDone()}>Voir les rapports validés</button>}</div>
 
     <button style={{ minHeight: 48, width: "100%", marginTop: 4 }} onClick={onSettings}><Icon name="sliders" size={20} /> Réglages</button>
   </div>);

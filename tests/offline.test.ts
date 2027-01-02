@@ -1,7 +1,7 @@
 // Offline read cache and action queue tests. Run: npm test
 import test from "node:test";
 import assert from "node:assert/strict";
-import { offlineFetch, readActions } from "../lib/offline";
+import { answered, flushActions, offlineFetch, readActions, readConflicts, refusedAnswer, setTokenGetter } from "../lib/offline";
 
 const BASE = "https://demo.supabase.co/rest/v1/rpc";
 
@@ -223,4 +223,36 @@ test("cache keys isolate chat_list per business and write RPCs still queue offli
   } finally {
     env.restore();
   }
+});
+
+// P-056: an answer to a paper is on the phone before it leaves.
+const ANSWER = { method: "POST", headers: { "content-type": "application/json", apikey: "k" }, body: JSON.stringify({ p_draft: "d-1", p_fields: null }) };
+test("an answer is kept first, and forgotten once the server has it", async () => {
+  const env = makeEnv(true);
+  try {
+    let during = 0; env.setFetch(async () => { during = readActions().length; return jsonRes("rec-1"); });
+    const r = await offlineFetch(`${BASE}/approve_draft`, ANSWER); assert.equal(await r.json(), "rec-1"); assert.equal(during, 1); assert.deepEqual(readActions(), []);
+    env.setFetch(async () => jsonRes({ message: "Déjà validé" }, 400)); assert.equal((await offlineFetch(`${BASE}/approve_draft`, ANSWER)).status, 400); assert.deepEqual(readActions(), []);
+  } finally { env.restore(); }
+});
+test("a network that hangs: the answer waits once, what depends on it waits behind, and our own answer is recognised", async () => {
+  const env = makeEnv(true);
+  try {
+    setTokenGetter(async () => "t");
+    env.setFetch(async () => { throw new DOMException("too long", "TimeoutError"); });
+    assert.equal((await offlineFetch(`${BASE}/approve_draft`, ANSWER)).status, 204); assert.equal(readActions().length, 1); assert.equal(answered().get("d-1"), "approved");
+    env.setFetch(async () => jsonRes(null)); const n = env.calls.length;
+    assert.equal((await offlineFetch(`${BASE}/post_cash_sheet`, { ...ANSWER, body: JSON.stringify({ p_draft: "d-1" }) })).status, 204); assert.equal(env.calls.length, n); assert.equal(readActions().length, 2);
+    // the first try had reached the server after all
+    const seen: string[] = []; env.setFetch(async (u) => { const x = String(u); seen.push(/rpc\/(\w+)|\/(draft)\?/.exec(x)!.slice(1).find(Boolean)!); return x.includes("approve_draft") ? jsonRes({ message: "Déjà validé" }, 400) : x.includes("/draft?") ? jsonRes([{ status: "approved" }]) : jsonRes({}); });
+    await flushActions(); assert.deepEqual(seen, ["approve_draft", "draft", "post_cash_sheet"]); assert.deepEqual(readActions(), []); assert.deepEqual(readConflicts(), []);
+  } finally { env.restore(); }
+});
+test("somebody else answered differently first: the person is told", async () => {
+  const env = makeEnv(false);
+  try {
+    setTokenGetter(async () => "t"); await offlineFetch(`${BASE}/approve_draft`, ANSWER); env.setOnline(true);
+    env.setFetch(async (u) => (String(u).includes("/draft?") ? jsonRes([{ status: "rejected" }]) : jsonRes({ message: "Déjà refusé par Awa" }, 400)));
+    await flushActions(); assert.equal(refusedAnswer("d-1")?.reason, "Déjà refusé par Awa"); assert.equal(answered().size, 0);
+  } finally { env.restore(); }
 });

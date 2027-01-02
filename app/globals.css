@@ -376,3 +376,21 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 @keyframes trk{to{transform:translateX(186%)}}
 @media (prefers-reduced-motion:reduce){.trk-bar i.go{animation:none}.trk-bar i{transition:none}}
 .trk p{margin:10px 0 0;font-size:16px}
+
+/* Every touch answers at once (P-056) */
+button:active:not(:disabled),label.big:active{transform:scale(.97);filter:brightness(.92)}
+button{transition:transform .08s}
+.rv-btns .rv-wait{background:var(--warn-bg);color:var(--warn-text);border:2px solid var(--pending)}
+.rv-foot>p.rv-told{font-weight:700;color:var(--warn-text);animation:rvtold .3s}
+.rv-nudge{animation:rvnudge 1.1s}
+@keyframes rvtold{from{transform:scale(1.12)}}
+@keyframes rvnudge{0%,60%{box-shadow:0 0 0 4px var(--pending)}100%{box-shadow:0 0 0 4px transparent}}
+.rv-mark.pop{animation:rvpop .25s}.rv-mark.go{animation:rvgo .8s ease-in-out infinite alternate}
+@keyframes rvpop{from{transform:scale(.8)}}@keyframes rvgo{to{opacity:.55}}
+@media (prefers-reduced-motion:reduce){.rv-nudge,.rv-mark.pop,.rv-mark.go,.rv-told{animation:none!important}}
+
+.rv-sheet .rv-main{flex:none}.rv-second{min-height:54px;border-radius:14px;font-size:18px;font-weight:600;background:var(--surface)}
+.rv-sure{margin:0;padding-left:20px;font-size:17px;line-height:1.4}.rv-sure li{margin-bottom:8px}
+.rv-del{background:var(--error)!important;color:#fff!important;border:0}
+.rv-past{list-style:none;margin:8px 0 0;padding:0}.rv-past>li{padding:10px 0;border-top:1px solid var(--line);font-size:16px}.rv-past>li>span{margin-left:8px;font-size:15px}
+.rv-past ul{margin:6px 0 0;padding-left:18px;font-size:15px}
