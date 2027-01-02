@@ -3,7 +3,7 @@
 // Big buttons with pictures and plain words: take a photo of a sheet, send a voice note, read messages, see what happened to what I sent.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
-import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, readQueue } from "@/lib/queue";
+import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, READ_EVENT, readQueue } from "@/lib/queue";
 import { toPaper, turnPaper, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
 import { PushPrompt } from "./Notifications";
@@ -28,6 +28,20 @@ const tile: React.CSSProperties = { display: "flex", alignItems: "center", gap: 
 
 // The employee view of the demo is shown as Paul, with what he sent, so it is not empty (P-040).
 const SAMPLE = "Paul";
+
+// A photo on its way (P-055): sent over the network, then read by the AI. Nobody should wonder whether something is happening.
+type Track = { id: string; step: "send" | "read"; since: number };
+const USUAL = 30, LONG = 100; // seconds: what a reading usually takes, and when we stop waiting on the screen
+function PhotoProgress({ track, checks }: { track: Track; checks: boolean }) {
+  const [now, setNow] = useState(track.since);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const s = Math.max(0, (now - track.since) / 1000), reading = track.step === "read";
+  const say = reading ? (s < USUAL ? "Environ 30 secondes." : "Encore un peu de patience.") : s < 20 ? "Gardez l’application ouverte." : "Le réseau est lent. Gardez l’application ouverte.";
+  return (<div className="card trk" role="status">
+    <ol><li className={reading ? "ok" : "on"}>{reading ? "Photo envoyée" : "Envoi de la photo…"}</li><li className={reading ? "on" : ""}>{reading ? "Lecture en cours…" : "Lecture"}</li><li>{checks ? "Prêt à vérifier" : "Le responsable vérifie"}</li></ol>
+    <div className="trk-bar"><i className={reading ? "" : "go"} style={reading ? { transform: `scaleX(${Math.min(0.95, 0.06 + (s / USUAL) * 0.8)})` } : undefined} /></div>
+    <p className="muted">{say}</p></div>);
+}
 
 function savedGroup() {
   try { return localStorage.getItem("bos.sendTo") ?? ""; } catch { return ""; }
@@ -55,6 +69,8 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   // Somebody who also checks papers and keeps a cash box or the stock (P-045): the same page, with these jobs on top.
   const [check, setCheck] = useState(0); const [cash, setCash] = useState<Cash["accounts"]>([]); const isKeeper = !!keeper;
   const [kinds, setKinds] = useState<{ names: string[]; labels: string[] } | null>(null); // the papers this person checks (null: not known yet)
+
+  const [track, setTrack] = useState<Track | null>(null); const waiting = useRef(""); const over = useRef(new Set<string>());
 
   const loadSent = useCallback(async () => {
     const { data: ms } = await supabase.from("message").select("id,kind,sent_at").eq("business_id", ctx.business_id).or(sample ? `person_id.eq.${ctx.person_id},sender_label.eq.${SAMPLE}` : `person_id.eq.${ctx.person_id}`).in("kind", ["image", "audio"]).order("sent_at", { ascending: false }).limit(8);
@@ -84,11 +100,29 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       return { id: m.id, kind: m.kind, sent_at: m.sent_at, label: lab.get(d.record_type_id) ?? base, state, note: d.review_note, reviewed: d.reviewed_at };
     });
     setSent([...local, ...out.filter((o) => !local.some((l) => l.id === o.id))]);
+    // Opened again while a photo is being read: the steps come back.
+    const last = out[0]; if (last?.kind === "image" && last.state === "reading" && !over.current.has(last.id) && Date.now() - Date.parse(last.sent_at) < LONG * 1000)
+      setTrack((t) => t ?? { id: last.id, step: "read", since: Date.parse(last.sent_at) });
   }, [ctx.business_id, ctx.person_id, sample, isKeeper]);
-  // The AI takes a few seconds to read a photo: the paper shows up as soon as it is read.
+  // The end of a reading, told by whichever comes first: the AI's answer, a new paper, or a look every 4 seconds (a weak network loses the first two).
+  const finish = useCallback((id: string, how: "read" | "none" | "failed" | "long") => {
+    if (over.current.has(id)) return; over.current.add(id); setTrack(null); loadSent();
+    if (how === "read") setDone(isKeeper ? "Photo lue ✓  Vérifiez-la maintenant." : "Photo lue ✓  Le responsable va vérifier.");
+    else if (how === "none") setErr("Aucun papier reconnu sur cette photo. Reprenez-la, la feuille à plat et à la lumière.");
+    else setErr("La photo est bien gardée, mais sa lecture n’a pas abouti. Touchez « Faire lire la photo » plus bas.");
+    document.querySelector(".whome")?.scrollTo({ top: 0 });
+  }, [isKeeper, loadSent]);
+  const readId = track?.step === "read" ? track.id : "", readSince = track?.since ?? 0;
+  useEffect(() => {
+    if (!readId) return;
+    const look = async () => { const { data } = await supabase.from("draft_source").select("draft_id").eq("message_id", readId).limit(1); if (data?.length) finish(readId, "read"); else if (Date.now() - readSince > LONG * 1000) finish(readId, "long"); };
+    const heard = (e: Event) => { const d = (e as CustomEvent).detail as { id: string; drafts?: number; skipped?: string; error?: string }; if (d.id !== readId) return; if (d.error) finish(readId, "failed"); else if (d.drafts || d.skipped === "done") finish(readId, "read"); else finish(readId, "none"); };
+    const t = setInterval(look, 4000); window.addEventListener(READ_EVENT, heard);
+    return () => { clearInterval(t); window.removeEventListener(READ_EVENT, heard); };
+  }, [readId, readSince, finish]);
   useEffect(() => {
     if (!isKeeper) return;
-    const sub = supabase.channel("home-" + ctx.business_id).on("postgres_changes", { event: "INSERT", schema: "public", table: "draft", filter: `business_id=eq.${ctx.business_id}` }, () => { setDone(""); loadSent(); }).subscribe();
+    const sub = supabase.channel("home-" + ctx.business_id).on("postgres_changes", { event: "INSERT", schema: "public", table: "draft", filter: `business_id=eq.${ctx.business_id}` }, () => loadSent()).subscribe();
     return () => { supabase.removeChannel(sub); };
   }, [isKeeper, ctx.business_id, loadSent]);
 
@@ -115,7 +149,9 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
 
   useEffect(() => {
     const onFlushed = () => {
-      setDone((d) => d.startsWith("Gardé") ? (isKeeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.") : d);
+      const id = waiting.current, gone = !!id && !readQueue().some((p) => p.id === id);
+      if (gone) { waiting.current = ""; setTrack({ id, step: "read", since: Date.now() }); }
+      setDone((d) => d.startsWith("Gardé") ? (gone ? "" : isKeeper ? "Envoyé ✓" : "Envoyé ✓  Le responsable va vérifier.") : d);
       loadSent();
       loadGroups();
     };
@@ -138,11 +174,13 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     if (!kept) return setErr("Le téléphone est plein : l'envoi n'a pas pu être gardé. Réessayez avec du réseau.");
     const tryNow = online && (typeof navigator === "undefined" || navigator.onLine);
     const offlineMsg = "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.";
-    const onlineMsg = keeper ? "Envoyé ✓  Attendez quelques secondes, puis vérifiez." : "Envoyé ✓  Le responsable va vérifier.";
-    setDone(tryNow ? onlineMsg : offlineMsg);
-    if (tryNow) {
+    const image = kind === "image"; if (image) waiting.current = id;
+    if (!tryNow) setDone(offlineMsg);
+    else {
+      if (image) setTrack({ id, step: "send", since: Date.now() }); else setDone(keeper ? "Envoyé ✓  Votre message est dans le groupe." : "Envoyé ✓  Le responsable va vérifier.");
       await flushQueue();
-      if (readQueue().some((p) => p.id === id)) setDone(offlineMsg);
+      if (readQueue().some((p) => p.id === id)) { setTrack((t) => (t?.id === id ? null : t)); setDone(offlineMsg); }
+      else if (image && waiting.current === id) { waiting.current = ""; setTrack({ id, step: "read", since: Date.now() }); }
     }
     window.dispatchEvent(new Event("bos-offline-change")); await loadSent();
   }
@@ -164,7 +202,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
 
   // A photo the AI has not read: one touch asks it again. A paper to check opens the check.
   const [reading, setReading] = useState("");
-  const notRead = (s: Sent) => s.state === "reading" && s.kind === "image" && Date.now() - Date.parse(s.sent_at) > 60000;
+  const notRead = (s: Sent) => s.state === "reading" && s.kind === "image" && s.id !== track?.id && (over.current.has(s.id) || Date.now() - Date.parse(s.sent_at) > LONG * 1000);
   async function readAgain(id: string) {
     setReading(id); setErr(""); setDone("");
     const { data, error } = await supabase.functions.invoke("extract", { body: { message_id: id } });
@@ -177,7 +215,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   }
 
   // A refused photo or voice note asks to be sent again (P-039), until something of the same kind has gone since.
-  const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
+  const redo = track ? undefined : sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
 
   if (shot) return (<div className="paper">
     <p>Les chiffres sont-ils <b>droits et lisibles</b> ?</p>
@@ -191,6 +229,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : shortName(ctx.name)}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
+    {track && <PhotoProgress key={track.step + track.id} track={track} checks={isKeeper} />}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}
 
     {!sample && rec === null && <PushPrompt businessId={ctx.business_id} />}
@@ -232,7 +271,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       {sent.map((s) => <div key={s.id} onClick={() => { if (reading) return; if (s.state === "mine") keeper?.onCheck(); else if (notRead(s)) readAgain(s.id); }} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
         <Icon name={s.kind === "image" ? "camera" : "mic"} size={24} />
         <div style={{ flex: 1 }}><div style={{ fontSize: 16 }}>{s.label} · {new Date(s.sent_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{notRead(s) ? "Bien reçu, pas encore lu" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div>
+          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{notRead(s) ? "Bien reçu, pas encore lu" : s.state === "reading" && s.kind === "image" ? "Lecture en cours…" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div>
           {notRead(s) && <button className="primary" style={{ minHeight: 48, marginTop: 8, fontSize: 17 }} disabled={!!reading}>{reading === s.id ? "Lecture en cours…" : "Faire lire la photo"}</button>}</div></div>)}</div>
 
     <button style={{ minHeight: 48, width: "100%", marginTop: 4 }} onClick={onSettings}><Icon name="sliders" size={20} /> Réglages</button>
