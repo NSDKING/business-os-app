@@ -7,30 +7,38 @@ import { disablePush, keepPush } from "@/lib/push";
 import { flushActions, readActions, readConflicts, wipeLocalCopy, type Conflict } from "@/lib/offline";
 import ConflictDrafts from "@/components/ConflictDrafts";
 import WorkerHome, { sendPhoto } from "@/components/WorkerHome";
-import SiteCash from "@/components/SiteCash";
-import GlobalSearch, { type Jump } from "@/components/GlobalSearch";
-import Reports from "@/components/Reports";
-import Approvers from "@/components/Approvers";
-import MoneyViewers from "@/components/MoneyViewers";
 import { MAINTAIN, MONEY } from "@/components/useCan";
-import Compliance from "@/components/Compliance";
 import Notifications from "@/components/Notifications";
-import Business from "@/components/Business";
 import OwnerMoney, { useWidth } from "@/components/OwnerMoney";
-import OwnerDashboard, { type OpenTo } from "@/components/OwnerDashboard";
-import Catalogue from "@/components/Catalogue";
-import Stock from "@/components/Stock";
-import Purchases from "@/components/Purchases";
-import Money from "@/components/Money";
-import Sales from "@/components/Sales";
-import Staff from "@/components/Staff";
-import Customers from "@/components/Customers";
-import Discussions from "@/components/Discussions";
-import Invoices from "@/components/Invoices";
-import Chats from "@/components/Chats";
+import type { Jump } from "@/components/GlobalSearch";
+import type { OpenTo } from "@/components/OwnerDashboard";
 import Icon from "@/components/Icon";
 import Avatar from "@/components/Avatar";
 import { toAvatar } from "@/lib/image";
+import dynamic from "next/dynamic";
+import { forgetWho, readWho, saveWho, signedIn } from "@/lib/who";
+
+// Each screen is its own file, so that opening the app only reads the first one (P-051).
+// The service worker keeps the others on the phone: they must also work without a network.
+const Wait = () => <div className="body muted">Chargement…</div>;
+const SiteCash = dynamic(() => import("@/components/SiteCash"), { loading: Wait });
+const GlobalSearch = dynamic(() => import("@/components/GlobalSearch"), { loading: Wait });
+const Reports = dynamic(() => import("@/components/Reports"), { loading: Wait });
+const Approvers = dynamic(() => import("@/components/Approvers"), { loading: Wait });
+const MoneyViewers = dynamic(() => import("@/components/MoneyViewers"), { loading: Wait });
+const Compliance = dynamic(() => import("@/components/Compliance"), { loading: Wait });
+const Business = dynamic(() => import("@/components/Business"), { loading: Wait });
+const OwnerDashboard = dynamic(() => import("@/components/OwnerDashboard"), { loading: Wait });
+const Catalogue = dynamic(() => import("@/components/Catalogue"), { loading: Wait });
+const Stock = dynamic(() => import("@/components/Stock"), { loading: Wait });
+const Purchases = dynamic(() => import("@/components/Purchases"), { loading: Wait });
+const Money = dynamic(() => import("@/components/Money"), { loading: Wait });
+const Sales = dynamic(() => import("@/components/Sales"), { loading: Wait });
+const Staff = dynamic(() => import("@/components/Staff"), { loading: Wait });
+const Customers = dynamic(() => import("@/components/Customers"), { loading: Wait });
+const Discussions = dynamic(() => import("@/components/Discussions"), { loading: Wait });
+const Invoices = dynamic(() => import("@/components/Invoices"), { loading: Wait });
+const Chats = dynamic(() => import("@/components/Chats"), { loading: Wait });
 
 type Tab = "home" | "messages" | "drafts" | "documents" | "business" | "settings";
 type Ctx = { business_id: string; business: string; person_id: string; name: string; others?: { business_id: string; business: string }[] };
@@ -54,31 +62,44 @@ export default function Home() {
   const [worker, setWorker] = useState<boolean | null>(null); const [keeper, setKeeper] = useState(false); const [job, setJob] = useState<"" | "check" | "cash" | "stock">(""); const [home, setHome] = useState(true); const [money, setMoney] = useState(false); const [sample, setSample] = useState(false);
 
   useEffect(() => {
+    let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
+    const show = (c: Ctx, r: { isAdmin: boolean; money: boolean; keeper: boolean; worker: boolean }) => {
+      setCtx((o) => (o && JSON.stringify(o) === JSON.stringify(c) ? o : c)); setIsAdmin(r.isAdmin); setMoney(r.money); setKeeper(r.keeper);
+      setWorker(preview || r.worker); setSample(preview && /d[ée]mo/i.test(c.business));
+    };
     (async () => {
+      const known = readWho<Ctx>(); if (known) show(known.ctx, known);
       const { data: s } = await supabase.auth.getSession();
-      if (!s.session) return setCtx(null);
-      const { data: ms } = await supabase.from("member").select("business_id, person_id").eq("auth_user_id", s.session.user.id);
-      if (!ms?.length) return setCtx(null);
-      const { data: bs } = await supabase.from("business").select("id, name").in("id", ms.map((x) => x.business_id));
-      const names = new Map((bs ?? []).map((x) => [x.id, x.name]));
+      if (!s.session) { if (!(known && signedIn())) setCtx(null); return; } // no network to renew the session: keep what is known
+      const uid = s.session.user.id;
+      const { data: ms, error } = await supabase.from("member").select("id, business_id, person_id, active").eq("auth_user_id", uid);
+      if (error && known) return;
+      if (!ms?.length) { forgetWho(); return setCtx(null); }
       let saved = ""; try { saved = localStorage.getItem("bos.business") ?? ""; } catch {}
       const m = ms.find((x) => x.business_id === saved) ?? ms[0];
-      const { data: p } = await supabase.from("person").select("display_name").eq("id", m.person_id).single();
-      setCtx({ business_id: m.business_id, person_id: m.person_id, business: names.get(m.business_id) ?? "", name: p?.display_name ?? "",
-        others: ms.map((x) => ({ business_id: x.business_id, business: names.get(x.business_id) ?? "" })) });
-      const { data: me } = await supabase.from("member").select("id").eq("business_id", m.business_id).eq("person_id", m.person_id).limit(1);
-      if (me?.length) {
-        const { data: g } = await supabase.from("role_grant").select("id").eq("member_id", me[0].id).eq("permission", "appoint").is("revoked_at", null).limit(1);
-        setIsAdmin(!!g?.length);
-        const { data: mg } = await supabase.from("role_grant").select("permission,scope_unit_id,scope_record_type_id").eq("member_id", me[0].id).in("permission", MAINTAIN).is("revoked_at", null);
-        setMoney(!!mg?.some((x) => MONEY.includes(x.permission) && !x.scope_unit_id));
+      // Asked together: on a weak network each question one after the other costs a second.
+      const [bs, p, g] = await Promise.all([
+        supabase.from("business").select("id, name").in("id", ms.map((x) => x.business_id)),
+        supabase.from("person").select("display_name").eq("id", m.person_id).single(),
+        supabase.from("role_grant").select("permission,scope_unit_id,scope_record_type_id").eq("member_id", m.id).in("permission", [...MAINTAIN, "appoint"]).is("revoked_at", null)]);
+      if (known && (bs.error || p.error || g.error)) return;
+      const names = new Map((bs.data ?? []).map((x) => [x.id, x.name])), all = g.data ?? [], mg = all.filter((x) => (MAINTAIN as readonly string[]).includes(x.permission));
+      const c: Ctx = { business_id: m.business_id, person_id: m.person_id, business: names.get(m.business_id) ?? "", name: p.data?.display_name ?? "",
+        others: ms.map((x) => ({ business_id: x.business_id, business: names.get(x.business_id) ?? "" })) };
+      const r = { isAdmin: all.some((x) => x.permission === "appoint"), money: mg.some((x) => MONEY.includes(x.permission) && !x.scope_unit_id),
         // Papers of some kinds, one site's money: a job, not the whole business. They get the simple page (P-045).
-        setKeeper(!!mg?.length && mg.every((x) => x.scope_unit_id || x.scope_record_type_id));
-        let preview = false; try { preview = new URLSearchParams(location.search).get("vue") === "employe"; } catch {}
-        setWorker(preview || !mg?.length);
-        setSample(preview && /d[ée]mo/i.test(names.get(m.business_id) ?? ""));
-      } else setWorker(true);
+        keeper: !!mg.length && mg.every((x) => x.scope_unit_id || x.scope_record_type_id), worker: !mg.length };
+      show(c, r); if (!bs.error && !p.error && !g.error) saveWho({ uid, ctx: c, ...r });
     })();
+  }, []);
+  useEffect(() => { // a screen of an older version that no longer exists on the server: take the new version, once
+    const gone = (e: PromiseRejectionEvent | ErrorEvent) => {
+      const r = "reason" in e ? e.reason : e.error;
+      if (!/ChunkLoadError|Loading chunk|Failed to load chunk|dynamically imported module/i.test(`${r?.name} ${r?.message}`) || !navigator.onLine || sessionStorage.getItem("bos.renew")) return;
+      sessionStorage.setItem("bos.renew", "1"); caches.delete("bos-shell-v2").finally(() => location.reload());
+    };
+    window.addEventListener("unhandledrejection", gone); window.addEventListener("error", gone);
+    return () => { window.removeEventListener("unhandledrejection", gone); window.removeEventListener("error", gone); };
   }, []);
 
   useEffect(() => {
@@ -322,6 +343,7 @@ function Settings({ ctx }: { ctx: Ctx }) {
         {link && <p className="muted" style={{ wordBreak: "break-all" }}>Envoyez ce lien par WhatsApp (valable 7 jours, une seule fois). La personne ne verra aucun groupe tant que vous ne les avez pas cochés ci-dessus :<br /><b>{link}</b></p>}
       </div>
     </>)}
-    <button className="big" onClick={async () => { const n = waitingCount(); if (n && !window.confirm(`${n} envoi${n > 1 ? "s ne sont" : " n'est"} pas encore parti${n > 1 ? "s" : ""} et ser${n > 1 ? "ont perdus" : "a perdu"}. Se déconnecter quand même ?`)) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); location.reload(); }}>Se déconnecter</button>
+    <button style={{ marginTop: 28, width: "100%" }} onClick={async () => { const n = waitingCount();
+      if (!window.confirm((n ? `${n} envoi${n > 1 ? "s ne sont pas encore partis" : " n'est pas encore parti"} et ser${n > 1 ? "ont perdus" : "a perdu"}.\n\n` : "") + "Après la déconnexion, il faudra un NOUVEAU LIEN du responsable pour revenir. Se déconnecter quand même ?")) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); forgetWho(); location.reload(); }}>Se déconnecter</button>
   </div>);
 }
