@@ -53,6 +53,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   const [sent, setSent] = useState<Sent[]>([]); const [unread, setUnread] = useState(0);
   // Somebody who also checks papers and keeps a cash box or the stock (P-045): the same page, with these jobs on top.
   const [check, setCheck] = useState(0); const [cash, setCash] = useState<Cash["accounts"]>([]); const isKeeper = !!keeper;
+  const [kinds, setKinds] = useState<{ names: string[]; labels: string[] } | null>(null); // the papers this person checks (null: not known yet)
 
   const loadSent = useCallback(async () => {
     const { data: ms } = await supabase.from("message").select("id,kind,sent_at").eq("business_id", ctx.business_id).or(sample ? `person_id.eq.${ctx.person_id},sender_label.eq.${SAMPLE}` : `person_id.eq.${ctx.person_id}`).in("kind", ["image", "audio"]).order("sent_at", { ascending: false }).limit(8);
@@ -60,12 +61,13 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     const { data: src } = ids.length ? await supabase.from("draft_source").select("draft_id,message_id").in("message_id", ids) : { data: [] };
     const dids = (src ?? []).map((s) => s.draft_id);
     const { data: ds } = dids.length ? await supabase.from("draft").select("id,status,review_note,reviewed_at,record_type_id").in("id", dids) : { data: [] };
-    const { data: rts } = await supabase.from("record_type").select("id,label").eq("business_id", ctx.business_id);
+    const { data: rts } = await supabase.from("record_type").select("id,name,label").eq("business_id", ctx.business_id);
     const mine = new Set<string>(); let all = false;
     if (isKeeper) {
       const { data: me } = await supabase.from("member").select("id").eq("business_id", ctx.business_id).eq("person_id", ctx.person_id).limit(1);
       const { data: g } = me?.[0] ? await supabase.from("role_grant").select("scope_record_type_id,scope_unit_id").eq("member_id", me[0].id).eq("permission", "approve").is("revoked_at", null) : { data: [] };
       for (const x of g ?? []) { if (x.scope_record_type_id) mine.add(x.scope_record_type_id); else if (!x.scope_unit_id) all = true; }
+      if (g && rts) { const k = rts.filter((x) => all || mine.has(x.id)); setKinds({ names: k.map((x) => x.name), labels: k.map((x) => x.label) }); }
       const { data: ps } = await supabase.from("draft").select("record_type_id").eq("business_id", ctx.business_id).eq("status", "proposed");
       if (ps) setCheck(ps.filter((p) => all || mine.has(p.record_type_id)).length);
       const { data: c } = await supabase.rpc("site_cash", { p_business: ctx.business_id });
@@ -183,11 +185,11 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       {keeper && check > 0 && <button style={{ ...tile, background: "var(--primary)", color: "#fff", border: 0, minHeight: 104, fontSize: 24 }} onClick={keeper.onCheck}><Icon name="check" size={44} />
         <span>À vérifier : {check}<div style={{ fontSize: 17, fontWeight: 400 }}>{check > 1 ? "Des papiers vous attendent" : "Un papier vous attend"}</div></span></button>}
       <label style={tile}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--primary)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="camera" size={34} /></span>
-        <span>{keeper ? "Photo d’un papier" : "Photo d’une fiche"}<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>{keeper ? "Bon, présence, pesée, cahier de caisse…" : "Fiche de production, de présence, bon…"}</div></span>
+        <span>{keeper ? "Photo d’un papier" : "Photo d’une fiche"}<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>{kinds && kinds.labels.length > 0 && kinds.labels.length <= 2 ? kinds.labels.join(", ") : keeper ? "Bon, présence, pesée, cahier de caisse…" : "Fiche de production, de présence, bon…"}</div></span>
         <input type="file" accept="image/*" capture="environment" style={{ display: "none" }} onChange={(e) => { photo(e.target.files?.[0]); e.target.value = ""; }} /></label>
       {keeper && cash.length > 0 && <button style={tile} onClick={keeper.onCash}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="money" size={34} /></span>
         <span>Caisse<div className="muted" style={{ fontSize: 17, fontWeight: 600 }}>{cash.some((a) => a.started) ? `${Math.round(cash.reduce((t, a) => t + a.balance, 0)).toLocaleString("fr-FR")} F` : "À commencer"}</div></span></button>}
-      {keeper && <button style={tile} onClick={keeper.onStock}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="briefcase" size={34} /></span>
+      {keeper && (cash.length > 0 || kinds?.names.some((n) => ["delivery_note", "weighing_slip", "loading_order"].includes(n))) && <button style={tile} onClick={keeper.onStock}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--surface-2, #e8f0eb)", color: "var(--primary)", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="briefcase" size={34} /></span>
         <span>Magasin<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>Ce qu’il y a en stock</div></span></button>}
       {recorderSupported() && <button style={tile} onClick={startVoice}><span style={{ width: 56, height: 56, borderRadius: 16, background: "var(--primary)", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", flex: "none" }}><Icon name="mic" size={34} /></span>
         <span>Message vocal<div className="muted" style={{ fontSize: 15, fontWeight: 400 }}>Dites ce qui s&apos;est passé</div></span></button>}
@@ -204,7 +206,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       {sent.map((s) => <div key={s.id} style={{ display: "flex", alignItems: "center", gap: 12, padding: "10px 0", borderTop: "1px solid var(--line)" }}>
         <Icon name={s.kind === "image" ? "camera" : "mic"} size={24} />
         <div style={{ flex: 1 }}><div style={{ fontSize: 16 }}>{s.label} · {new Date(s.sent_at).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</div>
-          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div></div></div>)}</div>
+          <div style={{ fontSize: 15, fontWeight: 600, color: STATE[s.state].c }}>{s.state === "reading" && s.kind === "image" && Date.now() - Date.parse(s.sent_at) > 180000 ? "Bien reçu, pas encore lu" : STATE[s.state].t}{s.note ? ` : ${s.note}` : ""}</div></div></div>)}</div>
 
     <button style={{ minHeight: 48, width: "100%", marginTop: 4 }} onClick={onSettings}><Icon name="sliders" size={20} /> Réglages</button>
   </div>);

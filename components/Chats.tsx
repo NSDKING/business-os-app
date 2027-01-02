@@ -143,6 +143,7 @@ export default function Chats({ ctx, online, isAdmin, onQueue, onFull, jump, sim
       {(tab === "tagged" || tab === "saved") && <Collection mode={tab} businessId={ctx.business_id}
         chatName={(c) => { const it = items.find((x) => x.channel_id === c); return it ? title(it) : "Discussion"; }}
         onOpen={(c, m) => go({ s: "convo", id: c, focus: m })} />}
+      {!loaded && items.length === 0 && <p className="muted" style={{ padding: 16 }}>Chargement…</p>}
       {!["tagged", "saved", "tasks", "search"].includes(tab) && loaded && items.length === 0 && !q && <p className="muted" style={{ padding: 16 }}>Aucune discussion. Touchez le bouton + ou cherchez une personne.</p>}
       {!["tagged", "saved", "tasks", "search"].includes(tab) && (() => {
         const nq = norm(q.trim());

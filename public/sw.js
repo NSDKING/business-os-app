@@ -25,17 +25,34 @@ self.addEventListener("notificationclick", (e) => {
   }));
 });
 
-// Offline shell (P-022): the app opens without a connection. Pages: network first, last copy when offline. Built files: cache first.
-const SHELL = "bos-shell-v1";
-self.addEventListener("install", () => self.skipWaiting());
-self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
+// The app opens from the phone's own copy, at once, then the newest version is fetched for the next opening (P-022, P-051).
+// A new version is only put in place once all its files are here, so a weak network never leaves half of it. All the screens are kept too, to work without a network.
+const SHELL = "bos-shell-v2";
+const files = (html) => [...new Set(html.match(/\/_next\/static\/[^"'\\ ]+\.(?:js|css|woff2)/g) || [])];
+async function renew() {
+  const res = await fetch("/", { cache: "no-store" }); if (!res.ok || res.redirected) return;
+  const c = await caches.open(SHELL), html = await res.clone().text(), old = await c.match("/");
+  if (old && (await old.text()) === html) return;
+  const keep = async (f) => { const m = await c.match(f); if (m) return m; const r = await fetch(f); if (!r.ok) throw new Error(f); await c.put(f, r.clone()); return r; };
+  const later = new Set(); // the screens that the first files load when needed
+  for (const f of files(html)) { const r = await keep(f); if (f.endsWith(".js")) for (const x of (await r.text()).match(/static\/chunks\/[\w~.-]+\.(?:js|css)/g) || []) later.add("/_next/" + x); }
+  for (const f of later) await keep(f);
+  await c.put("/", res);
+  const keys = (await c.keys()).filter((k) => k.url.includes("/_next/static/")); // files of old versions go, the oldest first
+  for (const k of keys.slice(0, Math.max(0, keys.length - 150))) await c.delete(k);
+}
+self.addEventListener("install", (e) => { self.skipWaiting(); e.waitUntil(renew().catch(() => {})); });
+self.addEventListener("activate", (e) => e.waitUntil(caches.delete("bos-shell-v1").then(() => self.clients.claim())));
 self.addEventListener("fetch", (e) => {
   const r = e.request; const u = new URL(r.url);
   if (r.method !== "GET" || u.origin !== self.location.origin) return;
-  if (r.mode === "navigate") {
-    e.respondWith(fetch(r).then((res) => { const c = res.clone(); caches.open(SHELL).then((x) => x.put(r, c)); return res; })
+  if (r.mode === "navigate" && u.pathname === "/") {
+    const fresh = renew().catch(() => {}); e.waitUntil(fresh);
+    e.respondWith(caches.open(SHELL).then((c) => c.match("/")).then((m) => m || fetch(r)));
+  } else if (r.mode === "navigate") {
+    e.respondWith(fetch(r).then((res) => { if (res.ok) { const c = res.clone(); caches.open(SHELL).then((x) => x.put(r, c)); } return res; })
       .catch(() => caches.match(r).then((m) => m || caches.match("/") || Response.error())));
   } else if (u.pathname.startsWith("/_next/static/") || /\.(png|svg|ico|webmanifest)$/.test(u.pathname)) {
-    e.respondWith(caches.match(r).then((m) => m || fetch(r).then((res) => { const c = res.clone(); caches.open(SHELL).then((x) => x.put(r, c)); return res; })));
+    e.respondWith(caches.match(r).then((m) => m || fetch(r).then((res) => { if (res.ok) { const c = res.clone(); caches.open(SHELL).then((x) => x.put(r, c)); } return res; })));
   }
 });
