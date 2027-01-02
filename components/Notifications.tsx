@@ -6,7 +6,8 @@ import Icon from "./Icon";
 
 function usePush(businessId: string) {
   const [state, setState] = useState<PushState | null>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => { let on = true; pushState().then((s) => { if (on) setState(s); }); return () => { on = false; }; }, []);
+  useEffect(() => { let on = true; const look = () => { pushState().then((s) => { if (on) setState(s); }); }; look();
+    window.addEventListener("bos-push", look); return () => { on = false; window.removeEventListener("bos-push", look); }; }, []); // the app may have registered the phone by itself meanwhile
   async function enable() {
     setBusy(true); setErr("");
     try { const s = await enablePush(businessId); try { localStorage.removeItem("bos.push.off"); } catch {} setState(s); }

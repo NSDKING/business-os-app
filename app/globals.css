@@ -20,6 +20,9 @@ input::placeholder,textarea::placeholder{color:var(--muted)}
 .composer{flex:none;display:flex;gap:6px;padding:8px 10px;background:var(--bg);border-top:1px solid var(--line);align-items:flex-end;position:relative}
 .composer textarea{flex:1;min-width:0;border-radius:23px;padding:10px 16px;resize:none;max-height:132px;line-height:1.4}
 .whome{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+/* Photo of a sheet, before it goes (P-053) */
+.paper{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:12px;background:var(--bg)}.paper p{margin:0;font-size:20px;text-align:center}.paper>div{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#000;border-radius:12px;overflow:hidden}.paper img{max-width:100%;max-height:100%}
+.paper .primary{min-height:64px;font-size:21px;display:flex;gap:12px;align-items:center;justify-content:center}.paper section{display:flex;gap:10px}.paper section>*{flex:1;min-height:56px;font-size:18px;border-radius:10px;border:1px solid var(--line);background:var(--surface2);display:flex;align-items:center;justify-content:center;font-weight:600;cursor:pointer}
 /* Conversation (P-048) */
 .pushcard{margin:8px 16px 14px;border:2px solid var(--primary)}.body>.pushcard:not(:first-child){margin-left:0;margin-right:0}
 .ic{border:0;background:none;min-width:44px;min-height:46px;padding:0;display:flex;align-items:center;justify-content:center;color:inherit;cursor:pointer;flex:none}

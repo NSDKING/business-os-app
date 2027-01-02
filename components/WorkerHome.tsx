@@ -4,10 +4,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, readQueue } from "@/lib/queue";
-import { toPhoto, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
+import { toPaper, turnPaper, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
 import { PushPrompt } from "./Notifications";
 import { shortName } from "@/lib/doubts";
+import { useBack } from "@/lib/back";
 import type { Cash } from "./SiteCash";
 import type { Ctx } from "./Chats";
 
@@ -39,7 +40,7 @@ export async function sendPhoto(ctx: Ctx, f: File): Promise<"sent" | "queued"> {
   const saved = savedGroup();
   const to = gs.includes(saved) ? saved : gs[0]; if (!to) throw new Error("no group");
   const id = crypto.randomUUID();
-  const kept = await enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  const kept = await enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: (await toPaper(f)).url });
   if (!kept) throw new Error("not kept");
   if (navigator.onLine) await flushQueue();
   window.dispatchEvent(new Event("bos-offline-change"));
@@ -145,7 +146,10 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     }
     window.dispatchEvent(new Event("bos-offline-change")); await loadSent();
   }
-  async function photo(f?: File) { if (!f) return; setErr(""); setDone(""); try { await send("image", await toPhoto(f)); } catch { setErr("La photo n'a pas pu être lue. Réessayez."); } }
+  async function photo(f?: File) { if (!f) return; setErr(""); setDone(""); try { setShot((await toPaper(f)).url); } catch { setErr("La photo n'a pas pu être lue. Réessayez."); } }
+  // The photo is shown before it goes: upright, whole and readable, or it is taken again.
+  const [shot, setShot] = useState(""); useBack(!!shot, () => setShot(""));
+  async function sendShot() { const u = shot; setShot(""); await send("image", u); }
   async function startVoice() {
     setErr(""); setDone("");
     try { r.current = await startRecording(); } catch { return setErr("Le téléphone a refusé le micro. Autorisez le micro puis réessayez."); }
@@ -175,6 +179,14 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
   // A refused photo or voice note asks to be sent again (P-039), until something of the same kind has gone since.
   const redo = sent.find((s) => s.state === "no" && s.reviewed && !sent.some((x) => x.kind === s.kind && x.sent_at > s.reviewed!));
 
+  if (shot) return (<div className="paper">
+    <p>Les chiffres sont-ils <b>droits et lisibles</b> ?</p>
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <div><img src={shot} alt="Votre photo" /></div>
+    <button className="primary big" onClick={sendShot}><Icon name="send" size={28} />Oui, envoyer</button>
+    <section><button className="big" onClick={async () => { try { setShot(await turnPaper(shot)); } catch {} }}>Tourner</button>
+      <label className="big">Reprendre<input type="file" accept="image/*" capture="environment" hidden onChange={(e) => { photo(e.target.files?.[0]); e.target.value = ""; }} /></label></section>
+  </div>);
   return (<div className="body whome" style={{ paddingTop: 16 }}>
     <h2 style={{ margin: "0 0 4px" }}>Bonjour {sample ? SAMPLE : shortName(ctx.name)}</h2>
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>

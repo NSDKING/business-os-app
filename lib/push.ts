@@ -25,6 +25,7 @@ async function register(businessId: string) {
   const { error: e } = await supabase.rpc("save_push_subscription", { p_business: businessId, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
   if (e) throw e;
   try { localStorage.setItem(SAVED, `${businessId}|${j.endpoint}|${Date.now()}`); } catch {}
+  window.dispatchEvent(new Event("bos-push"));
 }
 // Must run from a touch: the phone only asks the question then.
 export async function enablePush(businessId: string): Promise<PushState> {

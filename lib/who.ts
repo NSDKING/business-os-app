@@ -18,3 +18,6 @@ export function readWho<C extends { business_id: string }>(): Who<C> | null {
 }
 export function saveWho<C>(w: Who<C>) { try { localStorage.setItem(KEY, JSON.stringify(w)); } catch {} }
 export function forgetWho() { try { localStorage.removeItem(KEY); } catch {} }
+// The personal link stays on the phone (P-052): somebody who was signed out only types their code.
+export function keepLink(token: string, name: string) { try { localStorage.setItem("bos.link", JSON.stringify({ token, name })); } catch {} }
+export function readLink(): { token: string; name: string } | null { try { const l = JSON.parse(localStorage.getItem("bos.link") ?? "null"); return /^[0-9a-f]{48}$/.test(l?.token) ? l : null; } catch { return null; } }
