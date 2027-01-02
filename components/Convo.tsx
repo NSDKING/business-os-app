@@ -7,6 +7,7 @@ import { dropQueued, enqueue, flushQueue, pendingMedia, readQueue, retryQueued, 
 import { peek, stash } from "@/lib/offline";
 import { dayLabel, merge, mergeLatest, receiptState, seconds as voiceSeconds } from "@/lib/chatText";
 import { useBack } from "@/lib/back";
+import { clearPush } from "@/lib/push";
 import Avatar from "./Avatar";
 import Icon from "./Icon";
 import Bubble, { type Act, type Status } from "./Bubble";
@@ -58,6 +59,7 @@ export default function Convo({ ctx, item, unread, people, online, tags, setTags
   const getReceipts = useCallback(() => { if (document.visibilityState === "visible") supabase.rpc("message_receipts", { p_channel: id }).then(({ data }) => { if (data) setReceipts(data as Receipt[]); }); }, [id]);
   const read = useCallback(() => {
     if (document.visibilityState !== "visible") return;
+    clearPush(id);
     supabase.rpc("mark_read", { p_channel: id }).then(() => { onReadRef.current(); live.current?.send({ type: "broadcast", event: "read", payload: {} }); });
   }, [id]);
 
@@ -209,8 +211,9 @@ export default function Convo({ ctx, item, unread, people, online, tags, setTags
   async function forward(m: Message, channel: string) {
     setSheetNote("");
     if (m.kind === "text") {
-      const { error } = await supabase.rpc("forward_message", { p_message: m.id, p_channel: channel });
+      const { data, error } = await supabase.rpc("forward_message", { p_message: m.id, p_channel: channel });
       if (error) return setSheetNote("Impossible de transférer dans cette discussion.");
+      if (data) supabase.functions.invoke("notify", { body: { message_id: data } }).catch(() => {});
     } else { // a photo, voice note or document is sent again: each conversation keeps its own file
       const u = m.attachment && await mediaUrl(m.attachment); if (!u) return setSheetNote("Le fichier n'est pas sur ce téléphone et il n'y a pas de réseau.");
       const media = u.startsWith("data:") ? u : await blobToDataUrl(await (await fetch(u)).blob());

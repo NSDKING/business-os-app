@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, readQueue } from "@/lib/queue";
 import { toPhoto, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
+import { PushPrompt } from "./Notifications";
 import { shortName } from "@/lib/doubts";
 import type { Cash } from "./SiteCash";
 import type { Ctx } from "./Chats";
@@ -163,6 +164,8 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}
+
+    {!sample && rec === null && <PushPrompt businessId={ctx.business_id} />}
 
     {redo && rec === null && <section style={{ padding: 16, margin: "0 0 14px", borderRadius: 16, background: "var(--bad-bg)", border: "2px solid var(--error)" }}>
       <h3 style={{ margin: 0, fontSize: 21 }}>{redo.kind === "image" ? "Photo à refaire" : "Message à refaire"}</h3>

@@ -82,8 +82,8 @@ async function pass(): Promise<string[]> {
     if (error) continue;
     // Ask the AI to read it and propose reports. Fire and forget: a failure never blocks sending.
     if (kind === "image" || (kind === "text" && p.text.trim().length >= 8)) supabase.functions.invoke("extract", { body: { message_id: p.id } }).catch(() => {});
-    // Tell the people it @mentions (push notification). Also fire and forget.
-    if (kind === "text" && p.text.includes("@")) supabase.functions.invoke("notify", { body: { message_id: p.id } }).catch(() => {});
+    // Tell the other people of the conversation (push notification, P-050). Also fire and forget.
+    supabase.functions.invoke("notify", { body: { message_id: p.id } }).catch(() => {});
   }
   return sent;
 }

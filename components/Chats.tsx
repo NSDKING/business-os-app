@@ -5,6 +5,7 @@ import { peek, stash } from "@/lib/offline";
 import { useBack } from "@/lib/back";
 import Avatar from "./Avatar";
 import Icon from "./Icon";
+import { PushPrompt } from "./Notifications";
 import Convo from "./Convo";
 import { Collection, TaskList, MessageSearch, type Tag } from "./MessageTools";
 
@@ -93,12 +94,6 @@ export default function Chats({ ctx, online, isAdmin, onQueue, onFull, jump, sim
     return () => { supabase.removeChannel(sub); window.clearTimeout(soon.current); document.removeEventListener("visibilitychange", wake); window.removeEventListener("online", wake); window.removeEventListener("bos-queue-flushed", wake); };
   }, [loadList, refresh, ctx.business_id]);
 
-  useEffect(() => { // opened from a notification: ?c=<conversation>&m=<message>
-    if (!loaded) return;
-    const u = new URLSearchParams(location.search); const c = u.get("c");
-    if (c && items.some((i) => i.channel_id === c)) { history.replaceState(null, "", "/"); go({ s: "convo", id: c, focus: u.get("m") || undefined }); }
-  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const [wide, setWide] = useState(false);
   useEffect(() => { const m = window.matchMedia("(min-width: 900px)"); const f = () => setWide(m.matches); f(); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, []);
   useEffect(() => { if (wide) onFull(false); }, [wide]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -106,7 +101,7 @@ export default function Chats({ ctx, online, isAdmin, onQueue, onFull, jump, sim
     setScreen(s.s === "convo" ? { ...s, unread: items.find((i) => i.channel_id === s.id)?.unread ?? 0 } : s); onFull(s.s !== "list" && !window.matchMedia("(min-width: 900px)").matches); if (s.s === "list") loadList();
     if (s.s === "convo") setItems((it) => it.map((i) => (i.channel_id === s.id ? { ...i, unread: 0 } : i)));
   };
-  useEffect(() => { if (jump && loaded) go({ s: "convo", id: jump.channel, focus: jump.message }); }, [jump, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (jump && loaded) go({ s: "convo", id: jump.channel, focus: jump.message || undefined }); }, [jump, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { hidden.current = screen.s !== "list" && !wide; }, [screen, wide]);
   useBack(screen.s !== "list" && !wide, () => go({ s: "list" }));
   useBack(screen.s === "info" && !wide, () => { if (screen.s === "info") go({ s: "convo", id: screen.id }); });
@@ -139,6 +134,7 @@ export default function Chats({ ctx, online, isAdmin, onQueue, onFull, jump, sim
       </div>;
     })()}
     <div className="body" style={{ padding: 0 }}>
+      {!simple && <PushPrompt businessId={ctx.business_id} />}
       {tab === "search" && <MessageSearch businessId={ctx.business_id} tags={allTags}
         people={members.map((x) => ({ id: x.person_id, name: people[x.person_id]?.name ?? "?" }))}
         chatName={(c) => { const it = items.find((x) => x.channel_id === c); return it ? title(it) : "Discussion"; }} onOpen={(c, m) => go({ s: "convo", id: c, focus: m })} />}

@@ -1,54 +1,52 @@
 "use client";
-// Turn on push notifications on this phone: you are told when someone @mentions you, even with the app closed.
+// Notifications (P-050): the card in Réglages, and the reminder shown at the top of the first screen until they are on.
 import { useEffect, useState } from "react";
-import { supabase } from "@/lib/supabase";
+import { disablePush, enablePush, pushState, testPush, type PushState } from "@/lib/push";
+import Icon from "./Icon";
 
-const PUBLIC_KEY = "BFsFDbaKKxFLgkB5wkZ42u4h4LijYKr_06yWdInR90EeyLqLj9Z2GWqhX715uhPRdBW3v_2Qbq9RrVq8jOmuzFs";
-const key = () => { const p = "=".repeat((4 - (PUBLIC_KEY.length % 4)) % 4); const b = atob((PUBLIC_KEY + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, (c) => c.charCodeAt(0)); };
-
-export default function Notifications({ businessId }: { businessId: string }) {
-  const [state, setState] = useState<"checking" | "unsupported" | "install" | "denied" | "off" | "on">("checking");
-  const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    (async () => {
-      const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
-      const standalone = window.matchMedia("(display-mode: standalone)").matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
-      if (ios && !standalone) return setState("install");
-      if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return setState("unsupported");
-      if (Notification.permission === "denied") return setState("denied");
-      const reg = await navigator.serviceWorker.getRegistration("/sw.js");
-      const sub = await reg?.pushManager.getSubscription();
-      setState(sub && Notification.permission === "granted" ? "on" : "off");
-    })();
-  }, []);
+function usePush(businessId: string) {
+  const [state, setState] = useState<PushState | null>(null); const [err, setErr] = useState(""); const [busy, setBusy] = useState(false);
+  useEffect(() => { let on = true; pushState().then((s) => { if (on) setState(s); }); return () => { on = false; }; }, []);
   async function enable() {
     setBusy(true); setErr("");
-    try {
-      const perm = await Notification.requestPermission();
-      if (perm !== "granted") { setState(perm === "denied" ? "denied" : "off"); return; }
-      const reg = await navigator.serviceWorker.register("/sw.js"); await navigator.serviceWorker.ready;
-      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key() }));
-      const j = sub.toJSON() as { endpoint: string; keys: { p256dh: string; auth: string } };
-      const { error } = await supabase.rpc("save_push_subscription", { p_business: businessId, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
-      if (error) throw error;
-      setState("on");
-    } catch { setErr("Impossible d'activer les notifications sur ce téléphone."); }
-    finally { setBusy(false); }
+    try { const s = await enablePush(businessId); try { localStorage.removeItem("bos.push.off"); } catch {} setState(s); }
+    catch { setErr("Pas réussi. Vérifiez le réseau, puis réessayez."); } finally { setBusy(false); }
   }
-  async function disable() {
-    setBusy(true);
-    const reg = await navigator.serviceWorker.getRegistration("/sw.js"); const sub = await reg?.pushManager.getSubscription();
-    if (sub) { await supabase.rpc("remove_push_subscription", { p_endpoint: sub.endpoint }); await sub.unsubscribe(); }
-    setBusy(false); setState("off");
-  }
-  if (state === "checking") return null;
+  async function disable() { setBusy(true); try { localStorage.setItem("bos.push.off", "1"); } catch {} await disablePush(); setBusy(false); setState("off"); }
+  return { state, err, busy, enable, disable };
+}
+const HOW: Partial<Record<PushState, string>> = {
+  install: "Sur iPhone : touchez Partager, puis « Sur l'écran d'accueil ». Ouvrez l'application depuis son icône et revenez ici.",
+  unsupported: "Ce navigateur ne reçoit pas de notifications. Ouvrez l'application avec Chrome.",
+  denied: "Les notifications sont bloquées. Dans Chrome : touchez l'icône à gauche de l'adresse, puis Autorisations, puis Notifications.",
+};
+
+export function PushPrompt({ businessId }: { businessId: string }) {
+  const { state, err, busy, enable } = usePush(businessId);
+  const [hide, setHide] = useState(() => { try { return Date.now() - Number(localStorage.getItem("bos.push.later") ?? 0) < 3 * 86400000 || !!localStorage.getItem("bos.push.off"); } catch { return false; } });
+  if (!state || state === "on" || hide) return null;
+  return (<div className="card pushcard">
+    <div style={{ display: "flex", gap: 12, alignItems: "center" }}><Icon name="bell" size={30} /><div style={{ flex: 1 }}><b>Soyez prévenu des messages</b>
+      <div className="muted" style={{ fontSize: 15 }}>{HOW[state] ?? "Même quand l'application est fermée."}</div></div>
+      <button className="ic" aria-label="Plus tard" onClick={() => { try { localStorage.setItem("bos.push.later", String(Date.now())); } catch {} setHide(true); }}><Icon name="close" size={20} /></button></div>
+    {state === "off" && <button className="primary big" style={{ marginTop: 10 }} disabled={busy} onClick={enable}>{busy ? "Un instant…" : "Activer les notifications"}</button>}
+    {err && <p style={{ color: "var(--error)", margin: "8px 0 0" }}>{err}</p>}
+  </div>);
+}
+
+export default function Notifications({ businessId }: { businessId: string }) {
+  const { state, err, busy, enable, disable } = usePush(businessId); const [test, setTest] = useState<"" | "sent" | "no">("");
+  if (!state) return null;
   return (
     <div className="card"><h3>Notifications</h3>
-      {state === "install" && <p className="muted">Sur iPhone, ajoutez d'abord l'application à l'écran d'accueil : bouton Partager, puis « Sur l'écran d'accueil ». Ouvrez-la depuis l'icône, puis revenez ici pour activer les notifications.</p>}
-      {state === "unsupported" && <p className="muted">Ce navigateur ne gère pas les notifications.</p>}
-      {state === "denied" && <p className="muted">Les notifications sont bloquées. Autorisez-les dans les réglages du téléphone pour cette application.</p>}
-      {state === "off" && <><p className="muted">Recevez une notification quand quelqu'un vous mentionne avec @.</p><button className="primary big" disabled={busy} onClick={enable}>Activer les notifications</button></>}
-      {state === "on" && <><p className="muted">Les notifications sont actives sur ce téléphone.</p><button disabled={busy} onClick={disable}>Désactiver</button></>}
+      {HOW[state] && <p className="muted">{HOW[state]}</p>}
+      {state === "off" && <><p className="muted">Soyez prévenu de chaque message, même quand l&apos;application est fermée.</p><button className="primary big" disabled={busy} onClick={enable}>Activer les notifications</button></>}
+      {state === "on" && <><p className="muted">Les notifications sont actives sur ce téléphone.</p>
+        <button className="big" onClick={async () => setTest((await testPush().catch(() => false)) ? "sent" : "no")}>Faire un essai</button>
+        {test === "sent" && <div style={{ margin: "10px 0" }}><b>Fermez l&apos;application maintenant.</b> Une notification arrive dans 10 secondes.
+          <p className="muted" style={{ margin: "6px 0 0" }}>Rien reçu ? Dans les réglages du téléphone, cherchez « Batterie », puis autorisez Chrome à fonctionner en arrière-plan. Sur Tecno, Infinix et Itel : désactivez l&apos;économie d&apos;énergie pour Chrome, et le démarrage automatique de Chrome doit être permis dans Phone Master.</p></div>}
+        {test === "no" && <p style={{ color: "var(--error)" }}>L&apos;essai n&apos;est pas parti. Désactivez puis réactivez les notifications.</p>}
+        <button style={{ marginTop: 8 }} disabled={busy} onClick={disable}>Désactiver</button></>}
       {err && <p style={{ color: "var(--error)" }}>{err}</p>}
     </div>);
 }
