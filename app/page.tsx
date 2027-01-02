@@ -1,7 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase, type Channel, type Message } from "@/lib/supabase";
-import { enqueue, flushQueue, readQueue } from "@/lib/queue";
+import { flushQueue, waitingCount, wipeQueue } from "@/lib/queue";
+import { useBack } from "@/lib/back";
+import { disablePush, keepPush } from "@/lib/push";
 import { flushActions, readActions, readConflicts, wipeLocalCopy, type Conflict } from "@/lib/offline";
 import ConflictDrafts from "@/components/ConflictDrafts";
 import WorkerHome, { sendPhoto } from "@/components/WorkerHome";
@@ -80,15 +82,33 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const count = () => { setPendingN(readQueue().length + readActions().length); setConflicts(readConflicts()); };
+    const count = () => { setPendingN(waitingCount() + readActions().length); setConflicts(readConflicts()); };
     const sync = async () => { await flushQueue(); await flushActions(); count(); };
     const up = async () => { setOnline(true); await sync(); };
     const down = () => setOnline(false);
     setOnline(navigator.onLine); count(); if (navigator.onLine) sync();
     window.addEventListener("online", up); window.addEventListener("offline", down); window.addEventListener("bos-offline-change", count);
-    const t = setInterval(() => { if (navigator.onLine && (readQueue().length || readActions().length)) sync(); }, 20000);
-    return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); window.removeEventListener("bos-offline-change", count); clearInterval(t); };
+    // Phones do not always say that the network is back: look often while something waits, and when the screen wakes up.
+    const look = () => { if (navigator.onLine && document.visibilityState === "visible" && (waitingCount() || readActions().length)) sync(); };
+    const t = setInterval(look, 8000); document.addEventListener("visibilitychange", look);
+    return () => { document.removeEventListener("visibilitychange", look); window.removeEventListener("online", up); window.removeEventListener("offline", down); window.removeEventListener("bos-offline-change", count); clearInterval(t); };
   }, []);
+
+  useEffect(() => { if (ctx) keepPush(ctx.business_id); }, [ctx]);
+  // A notification was touched: straight to the conversation, for the owner and for an employee.
+  const [told, setTold] = useState<{ channel: string; message: string } | undefined>(undefined);
+  useEffect(() => {
+    if (!ctx || worker === null) return;
+    const show = (c: string | null) => { if (!c) return; setHome(false); setJob(""); setSearching(false); setJump(null); setTab("messages"); setTold({ channel: c, message: "" }); };
+    const c = new URLSearchParams(location.search).get("c"); if (c) { history.replaceState(null, "", "/"); show(c); }
+    const got = (e: MessageEvent) => { if (e.data && "open" in e.data) show(e.data.open); };
+    navigator.serviceWorker?.addEventListener("message", got); return () => navigator.serviceWorker?.removeEventListener("message", got);
+  }, [ctx, worker]);
+
+  useEffect(() => { if (told && (home && (worker || keeper) || tab !== "messages")) setTold(undefined); }, [told, home, tab, worker, keeper]);
+
+  // An employee's Back button goes to the home page first.
+  useBack(!!(worker || keeper) && !home, () => { setHome(true); setFull(false); setJob(""); });
 
   if (ctx === undefined) return <div className="shell"><div className="body muted">Chargement…</div></div>;
   if (ctx === null) return (
@@ -114,7 +134,7 @@ export default function Home() {
         {job === "check" ? <Reports ctx={ctx} onFull={setFull} simple onHome={goHome} />
           : job === "cash" ? <SiteCash ctx={ctx} onPhoto={(f) => sendPhoto(ctx, f)} />
           : job === "stock" ? <Stock ctx={ctx} /> : null}
-        {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={null} simple />}
+        {!job && tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(waitingCount())} onFull={setFull} full={full} gear={null} jump={told} simple />}
         {!job && tab === "settings" && <Settings ctx={ctx} />}
 </>}
     </div></div>);
@@ -139,7 +159,7 @@ export default function Home() {
         <b>Une action faite hors ligne n'a pas pu être appliquée</b>
         {conflicts.map((c) => <div key={c.id} className="muted" style={{ fontSize: 13 }}>{c.name} · {new Date(c.at).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })} : {c.reason}. </div>)}
         <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>Détails et choix (refaire ou abandonner) dans l'onglet À vérifier.</div></div>}
-      {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(readQueue().length)} onFull={setFull} full={full} gear={gear} jump={jump?.to === "message" ? jump : undefined} />}
+      {tab === "messages" && <MessagesArea ctx={ctx} online={online} isAdmin={isAdmin} onQueue={() => setPendingN(waitingCount())} onFull={setFull} full={full} gear={gear} jump={jump?.to === "message" ? jump : told} />}
       {tab === "drafts" && <Reports ctx={ctx} onFull={setFull} />}
       {tab === "documents" && <Invoices key={"i" + jumpN} ctx={ctx} openId={jump?.to === "invoice" ? jump.id : undefined} />}
       {tab === "business" && <BusinessArea key={"b" + jumpN} money={money} ctx={ctx} jump={jump} start={bizStart} />}
@@ -302,6 +322,6 @@ function Settings({ ctx }: { ctx: Ctx }) {
         {link && <p className="muted" style={{ wordBreak: "break-all" }}>Envoyez ce lien par WhatsApp (valable 7 jours, une seule fois). La personne ne verra aucun groupe tant que vous ne les avez pas cochés ci-dessus :<br /><b>{link}</b></p>}
       </div>
     </>)}
-    <button className="big" onClick={async () => { await supabase.auth.signOut(); await wipeLocalCopy(); location.reload(); }}>Se déconnecter</button>
+    <button className="big" onClick={async () => { const n = waitingCount(); if (n && !window.confirm(`${n} envoi${n > 1 ? "s ne sont" : " n'est"} pas encore parti${n > 1 ? "s" : ""} et ser${n > 1 ? "ont perdus" : "a perdu"}. Se déconnecter quand même ?`)) return; await disablePush().catch(() => {}); await supabase.auth.signOut(); await wipeLocalCopy(); await wipeQueue(); location.reload(); }}>Se déconnecter</button>
   </div>);
 }

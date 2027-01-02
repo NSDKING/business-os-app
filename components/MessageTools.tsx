@@ -11,7 +11,7 @@ export const REACTIONS = [
   { kind: "alert", icon: "alert", label: "Attention" },
 ] as const;
 
-export const snippet = (m: Pick<Message, "kind" | "text">) => (m.kind === "image" ? "Photo" : m.kind === "audio" ? "Message vocal" : m.text);
+export const snippet = (m: Pick<Message, "kind" | "text">) => (m.kind === "image" ? (m.text ? `Photo : ${m.text}` : "Photo") : m.kind === "audio" ? "Message vocal" : m.kind === "document" ? `Document : ${m.text}` : m.text);
 
 export function TagPills({ ids, tags }: { ids: string[]; tags: Tag[] }) {
   const list = ids.map((id) => tags.find((t) => t.id === id)).filter(Boolean) as Tag[];

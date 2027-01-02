@@ -6,6 +6,7 @@ import { supabase } from "@/lib/supabase";
 import { enqueue, flushQueue, QUEUE_FLUSHED_EVENT, readQueue } from "@/lib/queue";
 import { toPhoto, startRecording, recorderSupported, MAX_VOICE_SECONDS, type Recording } from "@/lib/media";
 import Icon from "./Icon";
+import { PushPrompt } from "./Notifications";
 import { shortName } from "@/lib/doubts";
 import type { Cash } from "./SiteCash";
 import type { Ctx } from "./Chats";
@@ -38,7 +39,7 @@ export async function sendPhoto(ctx: Ctx, f: File): Promise<"sent" | "queued"> {
   const saved = savedGroup();
   const to = gs.includes(saved) ? saved : gs[0]; if (!to) throw new Error("no group");
   const id = crypto.randomUUID();
-  const kept = enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
+  const kept = await enqueue({ id, business_id: ctx.business_id, channel_id: to, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind: "image", media: await toPhoto(f) });
   if (!kept) throw new Error("not kept");
   if (navigator.onLine) await flushQueue();
   window.dispatchEvent(new Event("bos-offline-change"));
@@ -71,7 +72,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
       if (c) setCash((c as Cash).accounts ?? []);
     }
     const lab = new Map((rts ?? []).map((x) => [x.id, x.label]));
-    const local: Sent[] = readQueue().filter((p) => p.business_id === ctx.business_id && (p.kind === "image" || p.kind === "audio")).map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: "waiting" }));
+    const local: Sent[] = readQueue().filter((p) => p.business_id === ctx.business_id && (p.kind === "image" || p.kind === "audio")).map((p) => ({ id: p.id, kind: p.kind!, sent_at: p.sent_at, label: p.kind === "image" ? "Photo" : "Message vocal", state: p.failed ? "no" : "waiting", note: p.failed }));
     const out: Sent[] = (ms ?? []).map((m) => {
       const s = (src ?? []).find((x) => x.message_id === m.id); const d = s && (ds ?? []).find((x) => x.id === s.draft_id);
       const base = m.kind === "image" ? "Photo" : "Message vocal";
@@ -130,7 +131,7 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     }
     if (!dest) return setErr("Aucun groupe pour envoyer. Demandez au responsable de vous ajouter.");
     const id = crypto.randomUUID();
-    const kept = enqueue({ id, business_id: ctx.business_id, channel_id: dest, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
+    const kept = await enqueue({ id, business_id: ctx.business_id, channel_id: dest, person_id: ctx.person_id, sender_label: ctx.name, text: "", sent_at: new Date().toISOString(), kind, media, seconds });
     if (!kept) return setErr("Le téléphone est plein : l'envoi n'a pas pu être gardé. Réessayez avec du réseau.");
     const tryNow = online && (typeof navigator === "undefined" || navigator.onLine);
     const offlineMsg = "Gardé sur le téléphone ✓  Il partira dès qu'il y aura du réseau.";
@@ -163,6 +164,8 @@ export default function WorkerHome({ ctx, online, onMessages, onSettings, sample
     <p className="muted" style={{ margin: "0 0 16px", fontSize: 17 }}>Que voulez-vous faire ?</p>
     {done && <div className="card" style={{ fontSize: 18, fontWeight: 600, color: "var(--primary)", borderLeft: "6px solid var(--primary)" }}>{done}</div>}
     {err && <div className="card" style={{ fontSize: 17, color: "var(--error)" }}>{err}</div>}
+
+    {!sample && rec === null && <PushPrompt businessId={ctx.business_id} />}
 
     {redo && rec === null && <section style={{ padding: 16, margin: "0 0 14px", borderRadius: 16, background: "var(--bad-bg)", border: "2px solid var(--error)" }}>
       <h3 style={{ margin: 0, fontSize: 21 }}>{redo.kind === "image" ? "Photo à refaire" : "Message à refaire"}</h3>
