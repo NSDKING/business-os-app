@@ -6,6 +6,7 @@ import { findDoubts } from "../lib/doubts";
 import "./offline.test";
 import "./pendingCash.test";
 import "./chat.test";
+import "./cells.test";
 
 const S = "FOURNISSEUR SA";
 const line = (item: string, quantity: number, unit_price: number, total = quantity * unit_price) => ({ item, quantity, unit_price, total });

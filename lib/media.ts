@@ -1,26 +1,39 @@
 // Photos and voice notes: made small on the phone so they send on weak networks (P-004).
 import { supabase } from "./supabase";
+import { LOOK, isSideways } from "./sideways";
 
 export function blobToDataUrl(b: Blob): Promise<string> {
   return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result as string); r.onerror = rej; r.readAsDataURL(b); });
 }
 export async function dataUrlToBlob(u: string): Promise<Blob> { return (await fetch(u)).blob(); }
 
-// Longest side 1280 px, JPEG: usually 100 to 250 KB instead of several MB.
-// The big picture is let go at once: cheap phones have little memory.
-export async function toPhoto(file: File, max = 1280): Promise<string> {
-  const draw = (src: CanvasImageSource, w: number, h: number) => {
-    const k = Math.min(1, max / Math.max(w, h)), c = document.createElement("canvas");
-    c.width = Math.round(w * k); c.height = Math.round(h * k);
-    c.getContext("2d")!.drawImage(src, 0, 0, c.width, c.height);
-    const out = c.toDataURL("image/jpeg", 0.72); c.width = c.height = 0; return out;
-  };
-  if (typeof createImageBitmap === "function") {
-    try { const b = await createImageBitmap(file); const out = draw(b, b.width, b.height); b.close(); return out; } catch {}
-  }
-  const url = URL.createObjectURL(file); // older browsers
-  try { const im = new Image(); im.src = url; await im.decode(); return draw(im, im.naturalWidth, im.naturalHeight); } finally { URL.revokeObjectURL(url); }
+async function picture(file: Blob): Promise<{ src: CanvasImageSource; w: number; h: number; free: () => void }> {
+  if (typeof createImageBitmap === "function") { try { const b = await createImageBitmap(file); return { src: b, w: b.width, h: b.height, free: () => b.close() }; } catch {} }
+  const url = URL.createObjectURL(file), im = new Image(); im.src = url; // older browsers
+  try { await im.decode(); } catch (e) { URL.revokeObjectURL(url); throw e; }
+  return { src: im, w: im.naturalWidth, h: im.naturalHeight, free: () => URL.revokeObjectURL(url) };
 }
+// Draws a picture smaller and turned by quarters. The big one is let go at once: cheap phones have little memory.
+function draw(src: CanvasImageSource, w: number, h: number, max: number, turns = 0) {
+  const k = Math.min(1, max / Math.max(w, h)), a = Math.round(w * k), b = Math.round(h * k), side = turns % 2 === 1;
+  const c = document.createElement("canvas"); c.width = side ? b : a; c.height = side ? a : b;
+  const x = c.getContext("2d", { willReadFrequently: true })!; x.translate(c.width / 2, c.height / 2); x.rotate((turns * Math.PI) / 2); x.imageSmoothingQuality = "high"; x.drawImage(src, -a / 2, -b / 2, a, b); return c;
+}
+const jpeg = (c: HTMLCanvasElement, q = 0.72) => { const out = c.toDataURL("image/jpeg", q); c.width = c.height = 0; return out; };
+
+// Longest side 1280 px, JPEG: usually 100 to 250 KB instead of several MB.
+export async function toPhoto(file: File, max = 1280): Promise<string> {
+  const p = await picture(file); try { return jpeg(draw(p.src, p.w, p.h, max)); } finally { p.free(); }
+}
+// A sheet of paper (P-053): larger than a photo, and turned upright when its lines run the wrong way.
+export async function toPaper(file: File): Promise<{ url: string; turned: boolean }> {
+  const p = await picture(file);
+  try {
+    const s = draw(p.src, p.w, p.h, LOOK), d = s.getContext("2d")!.getImageData(0, 0, s.width, s.height), side = isSideways(d.data, d.width, d.height); s.width = s.height = 0;
+    return { url: jpeg(draw(p.src, p.w, p.h, 1800, side ? 3 : 0)), turned: side };
+  } finally { p.free(); }
+}
+export async function turnPaper(url: string): Promise<string> { const p = await picture(await dataUrlToBlob(url)); try { return jpeg(draw(p.src, p.w, p.h, 1800, 1), 0.8); } finally { p.free(); } }
 
 export const MAX_VOICE_SECONDS = 120;
 export function recorderSupported() {

@@ -234,7 +234,12 @@ function broiler(f: Fields, prev: Fields | null): Problem[] {
     ["feed_fin_total_kg", "kg d'aliment finition", (r) => num(r.feed_fin_kg)],
     ["closing_total", "oiseaux à la fin", (r) => num(r.closing)],
   ];
-  for (const [key, what, get] of sums) {
+  // Several totals far above the rooms: the rooms themselves are missing. One clear sentence instead of five sums (P-053).
+  const birds = num(f.closing_total) ?? num(f.opening_total), here = total(rs.map((r) => num(f.closing_total) != null ? num(r.closing) : num(r.opening)));
+  const short = sums.filter(([k, , get]) => (num(f[k]) ?? 0) > total(rs.map(get))).length;
+  const missing = birds != null && here < birds * 0.9 && short >= 3;
+  if (missing) add(`Il manque des salles : seulement ${rs.length} salle${rs.length > 1 ? "s" : ""} lue${rs.length > 1 ? "s" : ""}, ${fmt(here)} oiseaux sur ${fmt(birds)}. Reprenez la photo, la feuille droite et entière.`, "closing_total");
+  for (const [key, what, get] of missing ? [] : sums) {
     const t = num(f[key]); if (t == null) continue;
     const s = total(rs.map(get));
     if (s !== t) add(`Total ${what} : les salles font ${fmt(s)}, la fiche dit ${fmt(t)}.`, key);
@@ -244,7 +249,7 @@ function broiler(f: Fields, prev: Fields | null): Problem[] {
   rows(f.feed_stock).forEach((r, i) => {
     const col = FEED_COLUMN.find(([re]) => re.test(String(r.feed ?? "").trim()));
     const used = num(r.used);
-    if (!col || used == null) return;
+    if (!col || used == null || missing) return;
     const kg = total(rs.map((x) => num(x[col[1]])));
     if (kg > 0 && kg !== used * BAG_KG)
       add(`Aliment ${r.feed} : ${fmt(kg)} kg donnés dans les salles, mais ${fmt(used)} sacs utilisés font ${fmt(used * BAG_KG)} kg (sacs de ${BAG_KG} kg).`, `feed_stock:${i}.used`);
