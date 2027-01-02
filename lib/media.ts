@@ -25,15 +25,16 @@ const jpeg = (c: HTMLCanvasElement, q = 0.72) => { const out = c.toDataURL("imag
 export async function toPhoto(file: File, max = 1280): Promise<string> {
   const p = await picture(file); try { return jpeg(draw(p.src, p.w, p.h, max)); } finally { p.free(); }
 }
+const PAPER = 2400; // as much as Claude can see in one picture (P-054)
 // A sheet of paper (P-053): larger than a photo, and turned upright when its lines run the wrong way.
 export async function toPaper(file: File): Promise<{ url: string; turned: boolean }> {
   const p = await picture(file);
   try {
     const s = draw(p.src, p.w, p.h, LOOK), d = s.getContext("2d")!.getImageData(0, 0, s.width, s.height), side = isSideways(d.data, d.width, d.height); s.width = s.height = 0;
-    return { url: jpeg(draw(p.src, p.w, p.h, 1800, side ? 3 : 0)), turned: side };
+    return { url: jpeg(draw(p.src, p.w, p.h, PAPER, side ? 3 : 0)), turned: side };
   } finally { p.free(); }
 }
-export async function turnPaper(url: string): Promise<string> { const p = await picture(await dataUrlToBlob(url)); try { return jpeg(draw(p.src, p.w, p.h, 1800, 1), 0.8); } finally { p.free(); } }
+export async function turnPaper(url: string): Promise<string> { const p = await picture(await dataUrlToBlob(url)); try { return jpeg(draw(p.src, p.w, p.h, PAPER, 1), 0.8); } finally { p.free(); } }
 
 export const MAX_VOICE_SECONDS = 120;
 export function recorderSupported() {
